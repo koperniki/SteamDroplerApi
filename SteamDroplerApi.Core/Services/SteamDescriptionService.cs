@@ -11,7 +11,7 @@ public class SteamDescriptionService
     
     private readonly ILogger<SteamDescriptionService> _logger;
     private readonly MainConfigService _mainConfigService;
-    private static readonly string DescriptionFilePath = Path.Combine("Configs", "SteamDescription.json");
+    private static readonly string DescriptionFilePath = Path.Combine(ConfigsPathResolver.GetConfigsRoot(), "SteamDescription.json");
 
     public SteamDescriptionService(ILogger<SteamDescriptionService> logger, MainConfigService mainConfigService)
     {

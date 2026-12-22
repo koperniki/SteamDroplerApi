@@ -8,7 +8,6 @@ public class AccountTracker(Account account, HubConnection connection)
 {
     public Account Account { get; } = account;
 
-
     public async Task LoginWithError(string eMessage)
     {
         await SafeExecute(async () => await connection.InvokeAsync("LoginWithError", eMessage));
@@ -22,13 +21,39 @@ public class AccountTracker(Account account, HubConnection connection)
     public async Task TokenExpired()
     {
         Account.RunConfig.Token = null;
+        Account.RunConfig.AccessToken = null;
         await Save();
     }
 
-    public async Task LoggedIn(ulong clientSteamId, string refreshToken)
+    public async Task LoggedIn(ulong clientSteamId, string refreshToken, string? accessToken = null, string? guardData = null)
     {
         Account.RunConfig.SteamId = clientSteamId;
         Account.RunConfig.Token = refreshToken;
+        if (!string.IsNullOrEmpty(accessToken))
+        {
+            Account.RunConfig.AccessToken = accessToken;
+        }
+
+        if (!string.IsNullOrEmpty(guardData))
+        {
+            Account.RunConfig.GuardData = guardData;
+        }
+
+        await Save();
+    }
+
+    public async Task UpdateTokens(string? accessToken, string? refreshToken = null)
+    {
+        if (!string.IsNullOrEmpty(accessToken))
+        {
+            Account.RunConfig.AccessToken = accessToken;
+        }
+
+        if (!string.IsNullOrEmpty(refreshToken))
+        {
+            Account.RunConfig.Token = refreshToken;
+        }
+
         await Save();
     }
 
@@ -48,12 +73,12 @@ public class AccountTracker(Account account, HubConnection connection)
     {
         await SafeExecute(async () => await connection.InvokeAsync("ItemDropped", resultItemJson));
     }
-    
+
     public async Task GetOwnedGames()
     {
         await SafeExecute(async () => await connection.InvokeAsync("GetOwnedGames"));
     }
-    
+
     public async Task UpdateOwnedApps(List<uint> owned, List<uint> notOwned)
     {
         Account.RunConfig.OwnedApps = owned;
@@ -63,10 +88,8 @@ public class AccountTracker(Account account, HubConnection connection)
 
     public async Task Disconnected()
     {
-        await SafeExecute(async () => await connection.InvokeAsync("Disconnected", Account));
+        await SafeExecute(async () => await connection.InvokeAsync("Disconnected"));
     }
-    
-   
 
     private async Task Save()
     {

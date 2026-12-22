@@ -1,5 +1,6 @@
 ﻿using Serilog;
 using SteamDroplerApi.Core.Configs;
+using SteamDroplerApi.Worker.Logic.SteamKitExtensions;
 using SteamKit2;
 using SteamKit2.Internal;
 
@@ -10,7 +11,7 @@ public class DropHandler
     private readonly AccountTracker _accountTracker;
     private readonly MainConfig _mainConfig;
     private readonly HashSet<uint> _skipGames;
-    private readonly SteamUnifiedMessages.UnifiedService<IInventory> _inventoryService;
+    private readonly InventoryWithErrorTracking _inventoryService;
     private readonly Dictionary<uint, DateTime> _times;
 
     public DropHandler(AccountTracker accountTracker, SteamClient client, MainConfig mainConfig,
@@ -19,8 +20,8 @@ public class DropHandler
         _accountTracker = accountTracker;
         _mainConfig = mainConfig;
         _skipGames = skipGames;
-        var steamUnifiedMessages = client.GetHandler<SteamUnifiedMessages>()!;
-        _inventoryService = steamUnifiedMessages.CreateService<IInventory>();
+        var steamUnifiedMessages = client.GetRequiredHandler<SteamUnifiedMessages>();
+        _inventoryService = steamUnifiedMessages.CreateService<InventoryWithErrorTracking>();
         _times = new Dictionary<uint, DateTime>();
     }
 
@@ -159,18 +160,18 @@ public class DropHandler
                 gameId, itemId);
             try
             {
-                var response = await _inventoryService.SendMessage(x => x.ConsumePlaytime(reqkf));
+                var response = await _inventoryService.ConsumePlaytime(reqkf);
+                var errorMessage = _inventoryService.TakeErrorMessage(response.JobID);
 
-                var result = response.GetDeserializedResponse<CInventory_Response>();
-                if (response.Result == EResult.Fail && !string.IsNullOrEmpty(response.ErrorMessage) &&
-                    response.ErrorMessage == "User must be allowed to play game to access inventory.")
+                var result = response.Body;
+                if (response.Result == EResult.Fail && !string.IsNullOrEmpty(errorMessage) &&
+                    errorMessage == "User must be allowed to play game to access inventory.")
                 {
-                    Log.Logger.Information("response result {resp} {result}", response.Result,
-                        response.ErrorMessage);
+                    Log.Logger.Information("response result {resp} {result}", response.Result, errorMessage);
                     _skipGames.Add(gameId);
                 }
 
-                if (result.item_json != "[]")
+                if (!string.IsNullOrEmpty(result.item_json) && result.item_json != "[]")
                 {
                     Log.Logger.Information("ItemDropped: {result}", result.item_json);
                     await _accountTracker.ItemDropped(result.item_json);

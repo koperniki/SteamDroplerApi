@@ -4,6 +4,8 @@ public class AccountRunConfig
 {
     public ulong? SteamId { get; set; }
     public string? Token { get; set; }
+    public string? AccessToken { get; set; }
+    public string? GuardData { get; set; }
     public DateTime? LastLoginErrorTime { get; set; }
     public string? LoginErrorReason { get; set; }
     public DateTime? LastErrorTime { get; set; }

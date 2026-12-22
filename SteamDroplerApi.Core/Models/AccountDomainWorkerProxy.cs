@@ -1,5 +1,4 @@
-﻿using System.Diagnostics;
-using System.Reflection;
+﻿using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
 using SteamDroplerApi.Core.Configs;
@@ -8,42 +7,136 @@ namespace SteamDroplerApi.Core.Models;
 
 public class AccountDomainWorkerProxy(Account account, MainConfig mainConfig)
 {
-
-  
-    
     public string ProxyId { get; } = Guid.NewGuid().ToString();
     public string? ConnectionId { get; private set; }
-    private AssemblyLoadContext? Context { get; set; }
+    private WorkerAssemblyLoadContext? Context { get; set; }
     public Account Account => account;
 
     private TaskCompletionSource<bool>? _waitConnectionTask;
     private CancellationTokenSource? _cancellationTokenSource;
     private Task? _workerTask;
-    private static readonly string ExecutablePath;
-    private static readonly string[] UniqueAssembliesNames;
+    private static readonly string WorkerAssemblyPath = ResolveWorkerAssemblyPath();
 
-    static AccountDomainWorkerProxy()
+    private static string ResolveWorkerAssemblyPath()
     {
-#if DEBUG
-        ExecutablePath = "E:\\source\\SteamDroplerApi\\SteamDroplerApi.Worker\\bin\\Debug\\net8.0\\win-x64";
-        #else
+        var configuredDir = Environment.GetEnvironmentVariable("STEAMDROPLER_WORKER_PATH");
+        if (!string.IsNullOrWhiteSpace(configuredDir))
+        {
+            var candidate = configuredDir.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+                ? configuredDir
+                : Path.Combine(configuredDir, "SteamDroplerApi.Worker.dll");
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
 
-        ExecutablePath = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location)!;
+        var baseDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location) ?? AppContext.BaseDirectory;
+        var localCandidate = Path.Combine(baseDir, "SteamDroplerApi.Worker.dll");
+        if (File.Exists(localCandidate))
+        {
+            return localCandidate;
+        }
 
-#endif
-        AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(ExecutablePath,
-            "Microsoft.AspNetCore.SignalR.Client.dll"));
-        AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(ExecutablePath,
-            "Microsoft.AspNetCore.SignalR.Client.Core.dll"));
-        AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(ExecutablePath,
-            "Microsoft.AspNetCore.Http.Connections.Client.dll"));
+        var currentRid = GetCurrentRid();
+        var currentConfig = DetectBuildConfiguration(baseDir);
 
-        UniqueAssembliesNames =
-        [
-            "Serilog.dll", "Serilog.Sinks.Console.dll", "Serilog.Sinks.Console.dll", "Serilog.Sinks.File.dll"
-        ];
+        // Fallback for local IDE / dotnet run execution where Worker is built in a sibling project directory.
+        var dir = new DirectoryInfo(baseDir);
+        while (dir != null)
+        {
+            var workerProjectBin = Path.Combine(dir.FullName, "SteamDroplerApi.Worker", "bin");
+            if (Directory.Exists(workerProjectBin))
+            {
+                // 1. Prefer the exact mirrored subpath under bin/ (e.g. Release/net10.0/win-x64).
+                var binMarker = $"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}";
+                var binIdx = baseDir.IndexOf(binMarker, StringComparison.OrdinalIgnoreCase);
+                if (binIdx >= 0)
+                {
+                    var relativeFromBin = baseDir[(binIdx + binMarker.Length)..];
+                    var mirrored = Path.Combine(workerProjectBin, relativeFromBin, "SteamDroplerApi.Worker.dll");
+                    if (File.Exists(mirrored))
+                    {
+                        return mirrored;
+                    }
+                }
+
+                // 2. Otherwise search only candidates compatible with the current OS/architecture.
+                var candidates = Directory.GetFiles(workerProjectBin, "SteamDroplerApi.Worker.dll", SearchOption.AllDirectories)
+                    .Where(path => IsCompatibleWorkerPath(path, currentRid))
+                    .OrderByDescending(path => PathMatchesSegment(path, currentRid))
+                    .ThenByDescending(path => currentConfig != null && PathMatchesSegment(path, currentConfig))
+                    .ThenByDescending(File.GetLastWriteTimeUtc)
+                    .ToList();
+
+                if (candidates.Count > 0)
+                {
+                    return candidates[0];
+                }
+            }
+
+            dir = dir.Parent;
+        }
+
+        return localCandidate;
     }
-    
+
+    private static string GetCurrentRid()
+    {
+        var os = RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? "win"
+            : RuntimeInformation.IsOSPlatform(OSPlatform.Linux) ? "linux"
+            : RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? "osx"
+            : string.Empty;
+
+        var arch = RuntimeInformation.ProcessArchitecture switch
+        {
+            Architecture.X64 => "x64",
+            Architecture.Arm64 => "arm64",
+            Architecture.X86 => "x86",
+            Architecture.Arm => "arm",
+            _ => RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()
+        };
+
+        return string.IsNullOrEmpty(os) ? arch : $"{os}-{arch}";
+    }
+
+    private static string? DetectBuildConfiguration(string path)
+    {
+        if (PathMatchesSegment(path, "Release")) return "Release";
+        if (PathMatchesSegment(path, "Debug")) return "Debug";
+#if DEBUG
+        return "Debug";
+#else
+        return "Release";
+#endif
+    }
+
+    private static bool IsCompatibleWorkerPath(string dllPath, string currentRid)
+    {
+        var parentName = Path.GetFileName(Path.GetDirectoryName(dllPath)) ?? string.Empty;
+
+        // Exact match for current RID (e.g. win-x64).
+        if (parentName.Equals(currentRid, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // RID-agnostic build output (e.g. bin/Debug/net10.0/SteamDroplerApi.Worker.dll).
+        if (parentName.StartsWith("net", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // Exclude foreign RIDs such as win-arm64, linux-x64, linux-arm64.
+        return false;
+    }
+
+    private static bool PathMatchesSegment(string path, string segment)
+    {
+        var parts = path.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return parts.Any(p => p.Equals(segment, StringComparison.OrdinalIgnoreCase));
+    }
+
     public Task Do(CancellationToken token)
     {
         if (Context == null && CanBeRun())
@@ -73,24 +166,18 @@ public class AccountDomainWorkerProxy(Account account, MainConfig mainConfig)
         }
 
         if (Context == null) return;
-       Context.Unload();
-       Context = null;
+        Context.Unload();
+        Context = null;
     }
 
     private void StartProcess()
     {
-      
         _cancellationTokenSource = new CancellationTokenSource();
-        Context = new AssemblyLoadContext(name: ProxyId, isCollectible: true);
+        Context = new WorkerAssemblyLoadContext(ProxyId, WorkerAssemblyPath);
 
-        foreach (var assemblyName in UniqueAssembliesNames)
-        {
-            Context.LoadFromAssemblyPath(Path.Combine(ExecutablePath, assemblyName));
-        }
-
-        var assembly = Context.LoadFromAssemblyPath(Path.Combine(ExecutablePath, "SteamDroplerApi.Worker.dll"));
+        var assembly = Context.LoadFromAssemblyPath(WorkerAssemblyPath);
         var type = assembly.GetType("SteamDroplerApi.Worker.Client")!;
-        var methodInfo = type.GetMethod("Run" , BindingFlags.Static | BindingFlags.Public)!;
+        var methodInfo = type.GetMethod("Run", BindingFlags.Static | BindingFlags.Public)!;
         _workerTask = (Task)methodInfo.Invoke(null, new object[] { ProxyId, _cancellationTokenSource })!;
     }
 
@@ -99,7 +186,6 @@ public class AccountDomainWorkerProxy(Account account, MainConfig mainConfig)
         ConnectionId = connectionId;
         _waitConnectionTask?.TrySetResult(true);
     }
-
 
     private bool CanBeRun()
     {
@@ -121,13 +207,10 @@ public class AccountDomainWorkerProxy(Account account, MainConfig mainConfig)
             }
             finally
             {
-                Context!.Unload();
+                Context?.Unload();
                 Context = null;
             }
-          
-           
         }
-
     }
 
     public async Task Reload()
@@ -135,5 +218,44 @@ public class AccountDomainWorkerProxy(Account account, MainConfig mainConfig)
         account.IsPlaying = false;
         ConnectionId = null;
         await Kill();
+    }
+
+    private sealed class WorkerAssemblyLoadContext : AssemblyLoadContext
+    {
+        private readonly AssemblyDependencyResolver _resolver;
+        private readonly string _workerDirectory;
+
+        public WorkerAssemblyLoadContext(string name, string workerAssemblyPath)
+            : base(name: name, isCollectible: true)
+        {
+            _resolver = new AssemblyDependencyResolver(workerAssemblyPath);
+            _workerDirectory = Path.GetDirectoryName(workerAssemblyPath) ?? AppContext.BaseDirectory;
+        }
+
+        protected override Assembly? Load(AssemblyName assemblyName)
+        {
+            var assemblyPath = _resolver.ResolveAssemblyToPath(assemblyName);
+            if (assemblyPath != null)
+            {
+                return LoadFromAssemblyPath(assemblyPath);
+            }
+
+            if (!string.IsNullOrEmpty(assemblyName.Name))
+            {
+                var fallbackPath = Path.Combine(_workerDirectory, $"{assemblyName.Name}.dll");
+                if (File.Exists(fallbackPath))
+                {
+                    return LoadFromAssemblyPath(fallbackPath);
+                }
+            }
+
+            return null;
+        }
+
+        protected override IntPtr LoadUnmanagedDll(string unmanagedDllName)
+        {
+            var libraryPath = _resolver.ResolveUnmanagedDllToPath(unmanagedDllName);
+            return libraryPath != null ? LoadUnmanagedDllFromPath(libraryPath) : IntPtr.Zero;
+        }
     }
 }

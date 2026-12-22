@@ -1,34 +1,34 @@
 ﻿using SteamKit2.Authentication;
-using SteamKit2.Internal;
 
 namespace SteamDroplerApi.Worker.Logic.Auth;
 
 public class TwoFactorAuth : IAuthenticator
 {
-    private readonly string _token;
+    private readonly string _secret;
 
-    public TwoFactorAuth(string token)
+    public TwoFactorAuth(string secret)
     {
-        _token = token;
+        _secret = secret;
     }
-    
+
     public async Task<string> GetDeviceCodeAsync(bool previousCodeWasIncorrect)
     {
-        return await SteamGuardAuthenticator.GetGuardCode(_token);
+        if (previousCodeWasIncorrect)
+        {
+            return await SteamGuardAuthenticator.GetGuardCodeLongTimeValid(_secret).ConfigureAwait(false);
+        }
+
+        return await SteamGuardAuthenticator.GetGuardCode(_secret).ConfigureAwait(false);
     }
 
     public Task<string> GetEmailCodeAsync(string email, bool previousCodeWasIncorrect)
     {
-        return Task.FromResult("");
+        return Task.FromResult(string.Empty);
     }
 
     public Task<bool> AcceptDeviceConfirmationAsync()
     {
-        return Task.FromResult( true );
-    }
-
-    public EAuthSessionGuardType NeedGuardType()
-    {
-        return EAuthSessionGuardType.k_EAuthSessionGuardType_DeviceCode;
+        // Return false so SteamKit falls back to DeviceCode and calls GetDeviceCodeAsync.
+        return Task.FromResult(false);
     }
 }

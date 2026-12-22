@@ -138,6 +138,8 @@ public class WorkerHub(
             account.RunConfig.UpdateTime = DateTime.UtcNow;
             account.RunConfig.SteamId = newAccountData.RunConfig.SteamId;
             account.RunConfig.Token = newAccountData.RunConfig.Token;
+            account.RunConfig.AccessToken = newAccountData.RunConfig.AccessToken;
+            account.RunConfig.GuardData = newAccountData.RunConfig.GuardData;
             account.RunConfig.LastLoginErrorTime = newAccountData.RunConfig.LastLoginErrorTime;
             account.RunConfig.LoginErrorReason = newAccountData.RunConfig.LoginErrorReason;
             account.RunConfig.LastErrorTime = newAccountData.RunConfig.LastErrorTime;
@@ -168,12 +170,7 @@ public class WorkerHub(
 
     private static int GetServerRecordMod()
     {
-        _serverRecordMod += 1;
-        if (_serverRecordMod < 1)
-        {
-            _serverRecordMod = 1;
-        }
-
-        return _serverRecordMod;
+        var next = Interlocked.Increment(ref _serverRecordMod) & int.MaxValue;
+        return next == 0 ? 1 : next;
     }
 }

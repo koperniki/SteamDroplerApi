@@ -1,8 +1,7 @@
 ﻿using Serilog;
 using SteamDroplerApi.Core.Configs;
+using SteamDroplerApi.Worker.Logic.SteamKitExtensions;
 using SteamKit2;
-using SteamKit2.Discovery;
-using SteamKit2.Internal;
 
 namespace SteamDroplerApi.Worker.Logic
 {
@@ -10,41 +9,29 @@ namespace SteamDroplerApi.Worker.Logic
     {
         public LicenseHandler LicenseHandler { get; private set; }
         private readonly AccountTracker _accountTracker;
-        private readonly ServerRecord _serverRecord;
         private readonly SteamLoginHandler _loginHandler;
         private readonly SteamClient _client;
 
-
-        //private readonly SteamUnifiedMessages.UnifiedService<IPlayer> _playerService;
-        private bool _work = true;
+        private volatile bool _work = true;
         private Task? _task;
         private readonly SteamWebHandler _steamWebHandler;
         private readonly PlayHandler _playHandler;
         private readonly DropHandler _dropHandler;
 
-
         public SteamMachine(AccountTracker accountTracker, int serverRecordMod, MainConfig mainConfig)
         {
-            _client = new SteamClient();
-            /*var folder = $"D:\\logs\\{accountTracker.Account.Name}_{DateTime.Now.ToFileTime()}";
-            if (!Directory.Exists(folder))
-            {
-                Directory.CreateDirectory(folder);
-            }
-            _client.DebugNetworkListener = new NetHookNetworkListener(folder);*/
-            var records = (SteamDirectory.LoadAsync(_client.Configuration).Result)
-                .Where(t => t.ProtocolTypes.HasFlag(ProtocolTypes.Tcp))
-                .OrderBy(t => t.EndPoint.GetHashCode()).ToList();
+            var configuration = SteamConfiguration.Create(builder => builder
+                .WithProtocolTypes(ProtocolTypes.Tcp | ProtocolTypes.WebSocket)
+                .WithMachineInfoProvider(new AccountMachineInfoProvider(accountTracker.Account.Name))
+                .WithServerListProvider(new RotatingServerListProvider(serverRecordMod)));
 
-            var recordIndex = (records.Count - 1) % serverRecordMod;
+            _client = new SteamClient(configuration);
             var manager = new CallbackManager(_client);
 
-            _serverRecord = records[recordIndex];
-
-            _steamWebHandler = new SteamWebHandler(_client);
-            LicenseHandler = new LicenseHandler(_client, _steamWebHandler, accountTracker);
             _accountTracker = accountTracker;
-            _loginHandler = new SteamLoginHandler(accountTracker, _client, manager, _serverRecord);
+            _loginHandler = new SteamLoginHandler(accountTracker, _client, manager);
+            _steamWebHandler = new SteamWebHandler(_client, _loginHandler);
+            LicenseHandler = new LicenseHandler(_client, _steamWebHandler, accountTracker);
 
             var skipGames = new HashSet<uint>();
             _playHandler = new PlayHandler(accountTracker, _client, mainConfig, skipGames);
@@ -58,7 +45,6 @@ namespace SteamDroplerApi.Worker.Logic
                 }
             });
         }
-
 
         public void Start(CancellationToken token)
         {
@@ -80,17 +66,13 @@ namespace SteamDroplerApi.Worker.Logic
             try
             {
                 Log.Logger.Information("Try to login");
-                var res = await _loginHandler.Login(_serverRecord);
-                
+                var res = await _loginHandler.Login(token);
 
                 if (res == EResult.OK)
                 {
-                    _steamWebHandler.SetNonce(_loginHandler.WebApiNonce!);
-                    
                     await LicenseHandler.InitCheck();
 
                     await _dropHandler.DetectingDroppableGames(token);
-
 
                     var playTask = _playHandler.PlayTask(token);
                     var dropTask = _dropHandler.DropTask(token);
@@ -103,7 +85,7 @@ namespace SteamDroplerApi.Worker.Logic
             }
             catch (TaskCanceledException e)
             {
-                Log.Logger.Error(e, "Error while EasyIdling as timout");
+                Log.Logger.Error(e, "Error while EasyIdling as timeout");
                 Log.Logger.Information("Exit without waiting");
             }
             catch (Exception e)

@@ -1,112 +1,106 @@
-﻿using System.Globalization;
-using System.Net;
-using System.Text;
+﻿using System.Net;
+using System.Security.Cryptography;
 using RestSharp;
+using Serilog;
 using SteamKit2;
 
 namespace SteamDroplerApi.Worker.Logic;
 
 public class SteamWebHandler
 {
-    private static Uri SteamCheckoutUrl => new("https://checkout.steampowered.com");
-    private static Uri SteamCommunityUrl => new("https://steamcommunity.com");
-    private static Uri SteamHelpUrl => new("https://help.steampowered.com");
-    private static Uri SteamStoreUrl => new("https://store.steampowered.com");
-    private readonly SteamClient _steamClient;
-    private string? _webApiUserNonce;
-    private CookieContainer _cookieContainer;
+    private static readonly Uri SteamCheckoutUrl = new("https://checkout.steampowered.com");
+    private static readonly Uri SteamCommunityUrl = new("https://steamcommunity.com");
+    private static readonly Uri SteamHelpUrl = new("https://help.steampowered.com");
+    private static readonly Uri SteamStoreUrl = new("https://store.steampowered.com");
 
-    public SteamWebHandler(SteamClient steamClient)
+    private static readonly Uri[] CookieDomains =
+    [
+        SteamCheckoutUrl,
+        SteamCommunityUrl,
+        SteamHelpUrl,
+        SteamStoreUrl
+    ];
+
+    private readonly SteamClient _steamClient;
+    private readonly SteamLoginHandler _loginHandler;
+    private CookieContainer _cookieContainer = new();
+    private string _sessionId = string.Empty;
+    private bool _initialized;
+
+    public SteamWebHandler(SteamClient steamClient, SteamLoginHandler loginHandler)
     {
         _steamClient = steamClient;
-        _cookieContainer = new CookieContainer();
-    }
-
-    public void SetNonce(string webApiUserNonce)
-    {
-        _webApiUserNonce = webApiUserNonce;
+        _loginHandler = loginHandler;
     }
 
     public async Task<bool> TryAddFreeLicensePackage(uint packageId)
     {
-        await RefreshSessionIfExpired();
+        await RefreshSessionIfExpiredAsync().ConfigureAwait(false);
 
-        using var client = new RestClient(new RestClientOptions()
-        {
-            CookieContainer = _cookieContainer
-        });
+        using var client = CreateRestClient();
         var request = new RestRequest(new Uri(SteamStoreUrl, $"/freelicense/addfreelicense/{packageId}"));
-        var response = await client.ExecutePostAsync(request);
-        return response.IsSuccessful;
+        if (!string.IsNullOrEmpty(_sessionId))
+        {
+            request.AddParameter("sessionid", _sessionId);
+        }
 
+        var response = await client.ExecutePostAsync(request).ConfigureAwait(false);
+        return response.IsSuccessful;
     }
 
-    private async Task RefreshSessionIfExpired()
+    private async Task RefreshSessionIfExpiredAsync()
     {
-        using var client = new RestClient(new RestClientOptions()
+        if (!_initialized)
         {
-            CookieContainer = _cookieContainer
-        });
+            await InitAsync(forceRefresh: false).ConfigureAwait(false);
+            return;
+        }
+
+        using var client = CreateRestClient();
         var request = new RestRequest(new Uri(SteamStoreUrl, "/account"));
-        var response = await client.ExecuteAsync(request);
-        var responsePath = response.ResponseUri!;
-        if (responsePath.AbsolutePath.StartsWith("/login", StringComparison.OrdinalIgnoreCase) ||
+        var response = await client.ExecuteAsync(request).ConfigureAwait(false);
+        var responsePath = response.ResponseUri;
+        if (responsePath == null ||
+            responsePath.AbsolutePath.StartsWith("/login", StringComparison.OrdinalIgnoreCase) ||
             responsePath.Host.Equals("lostauth", StringComparison.OrdinalIgnoreCase))
         {
-            await Init();
+            await InitAsync(forceRefresh: true).ConfigureAwait(false);
         }
     }
 
-    private async Task Init()
+    private async Task InitAsync(bool forceRefresh)
     {
-        var publicKey = KeyDictionary.GetPublicKey(EUniverse.Public);
-        var sessionKey = CryptoHelper.GenerateRandomBlock(32);
-
-        using RSACrypto rsa = new(publicKey!);
-        var encryptedSessionKey = rsa.Encrypt(sessionKey);
-
-        var loginKey = Encoding.UTF8.GetBytes(_webApiUserNonce);
-
-        var encryptedLoginKey = CryptoHelper.SymmetricEncrypt(loginKey, sessionKey);
-
-        Dictionary<string, object?> arguments = new(3, StringComparer.Ordinal)
+        if (_steamClient.SteamID == null)
         {
-            { "encrypted_loginkey", encryptedLoginKey },
-            { "sessionkey", encryptedSessionKey },
-            { "steamid", (ulong)_steamClient.SteamID! }
-        };
+            throw new InvalidOperationException("Cannot initialize Steam web session before SteamClient is logged in.");
+        }
 
-        using var authService = _steamClient.Configuration.GetAsyncWebAPIInterface("ISteamUserAuth");
+        var accessToken = await _loginHandler.EnsureValidAccessTokenAsync(forceRefresh).ConfigureAwait(false);
+        if (string.IsNullOrEmpty(accessToken))
+        {
+            Log.Logger.Warning("AccessToken is unavailable; Steam web session could not be initialized");
+            return;
+        }
 
-        var response = await authService.CallAsync(HttpMethod.Post, "AuthenticateUser", args: arguments);
-
-        var steamLogin = response["token"].AsString();
-        var steamLoginSecure = response["tokensecure"].AsString();
-
-        string sessionId =
-            Convert.ToBase64String(
-                Encoding.UTF8.GetBytes(((ulong)_steamClient.SteamID!).ToString(CultureInfo.InvariantCulture)));
-        _cookieContainer = new CookieContainer();
-        _cookieContainer.Add(new Cookie("sessionid", sessionId, "/", $".{SteamCheckoutUrl.Host}"));
-        _cookieContainer.Add(new Cookie("sessionid", sessionId, "/", $".{SteamCommunityUrl.Host}"));
-        _cookieContainer.Add(new Cookie("sessionid", sessionId, "/", $".{SteamHelpUrl.Host}"));
-        _cookieContainer.Add(new Cookie("sessionid", sessionId, "/", $".{SteamStoreUrl.Host}"));
-
-        _cookieContainer.Add(new Cookie("steamLogin", steamLogin, "/", $".{SteamCheckoutUrl.Host}"));
-        _cookieContainer.Add(new Cookie("steamLogin", steamLogin, "/", $".{SteamCommunityUrl.Host}"));
-        _cookieContainer.Add(new Cookie("steamLogin", steamLogin, "/", $".{SteamHelpUrl.Host}"));
-        _cookieContainer.Add(new Cookie("steamLogin", steamLogin, "/", $".{SteamStoreUrl.Host}"));
-
-        _cookieContainer.Add(new Cookie("steamLoginSecure", steamLoginSecure, "/", $".{SteamCheckoutUrl.Host}"));
-        _cookieContainer.Add(new Cookie("steamLoginSecure", steamLoginSecure, "/", $".{SteamCommunityUrl.Host}"));
-        _cookieContainer.Add(new Cookie("steamLoginSecure", steamLoginSecure, "/", $".{SteamHelpUrl.Host}"));
-        _cookieContainer.Add(new Cookie("steamLoginSecure", steamLoginSecure, "/", $".{SteamStoreUrl.Host}"));
-
+        _sessionId = Convert.ToHexString(RandomNumberGenerator.GetBytes(12)).ToLowerInvariant();
+        var steamLoginSecure = Uri.EscapeDataString($"{(ulong)_steamClient.SteamID}||{accessToken}");
         var timeZoneOffset = $"{(int)DateTimeOffset.Now.Offset.TotalSeconds}{Uri.EscapeDataString(",")}0";
 
-        _cookieContainer.Add(new Cookie("timezoneOffset", timeZoneOffset, "/", $".{SteamCheckoutUrl.Host}"));
-        _cookieContainer.Add(new Cookie("timezoneOffset", timeZoneOffset, "/", $".{SteamCommunityUrl.Host}"));
-        _cookieContainer.Add(new Cookie("timezoneOffset", timeZoneOffset, "/", $".{SteamHelpUrl.Host}"));
-        _cookieContainer.Add(new Cookie("timezoneOffset", timeZoneOffset, "/", $".{SteamStoreUrl.Host}"));
+        var container = new CookieContainer();
+        foreach (var domain in CookieDomains)
+        {
+            var host = $".{domain.Host}";
+            container.Add(new Cookie("sessionid", _sessionId, "/", host));
+            container.Add(new Cookie("steamLoginSecure", steamLoginSecure, "/", host) { Secure = true });
+            container.Add(new Cookie("timezoneOffset", timeZoneOffset, "/", host));
+        }
+
+        _cookieContainer = container;
+        _initialized = true;
     }
+
+    private RestClient CreateRestClient() => new(new RestClientOptions
+    {
+        CookieContainer = _cookieContainer
+    });
 }

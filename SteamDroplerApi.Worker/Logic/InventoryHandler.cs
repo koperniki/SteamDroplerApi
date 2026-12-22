@@ -11,15 +11,15 @@ public class InventoryHandler
     private readonly AccountTracker _accountTracker;
     private readonly SteamClient _client;
     private readonly MainConfig _mainConfig;
-    private readonly SteamUnifiedMessages.UnifiedService<IEcon> _econService;
+    private readonly Econ _econService;
 
     public InventoryHandler(AccountTracker accountTracker, SteamClient client, MainConfig mainConfig)
     {
         _accountTracker = accountTracker;
         _client = client;
         _mainConfig = mainConfig;
-        var steamUnifiedMessages = client.GetHandler<SteamUnifiedMessages>()!;
-        _econService = steamUnifiedMessages.CreateService<IEcon>();
+        var steamUnifiedMessages = client.GetRequiredHandler<SteamUnifiedMessages>();
+        _econService = steamUnifiedMessages.CreateService<Econ>();
     }
 
 
@@ -48,13 +48,13 @@ public class InventoryHandler
 
         while (true)
         {
-            SteamUnifiedMessages.ServiceMethodResponse? serviceMethodResponse = null;
+            SteamUnifiedMessages.ServiceMethodResponse<CEcon_GetInventoryItemsWithDescriptions_Response>? serviceMethodResponse = null;
             for (byte i = 0; i < 5; i++)
             {
                 try
                 {
                     serviceMethodResponse = await _econService
-                        .SendMessage(x => x.GetInventoryItemsWithDescriptions(request)).ToLongRunningTask()
+                        .GetInventoryItemsWithDescriptions(request).ToLongRunningTask()
                         .ConfigureAwait(false);
                     if (serviceMethodResponse.Result != EResult.OK)
                     {
@@ -76,8 +76,7 @@ public class InventoryHandler
                 return invResponse;
             }
 
-            var response = serviceMethodResponse
-                .GetDeserializedResponse<CEcon_GetInventoryItemsWithDescriptions_Response>();
+            var response = serviceMethodResponse.Body;
             if (response.total_inventory_count == 0 || response.assets.Count == 0)
             {
                 break;
