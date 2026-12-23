@@ -12,21 +12,23 @@ public class PlayHandler
     private readonly MainConfig _mainConfig;
     private readonly HashSet<uint> _skipGames;
     private readonly SemaphoreSlim _sendGate;
+    private readonly ILogger _logger;
 
     public PlayHandler(AccountTracker accountTracker, SteamClient client, MainConfig mainConfig,
-        HashSet<uint> skipGames, SemaphoreSlim sendGate)
+        HashSet<uint> skipGames, SemaphoreSlim sendGate, ILogger logger)
     {
         _accountTracker = accountTracker;
         _client = client;
         _mainConfig = mainConfig;
         _skipGames = skipGames;
         _sendGate = sendGate;
+        _logger = logger;
     }
     
     public async Task PlayTask(CancellationToken token)
     {
         var queueList = new Queue<uint>(_mainConfig.DropConfig.Select(t => t.GameId).Distinct());
-        Log.Logger.Information("Possible games [{games}]", queueList);
+        _logger.Information("Possible games [{games}]", queueList);
         await _accountTracker.Plays();
         while (!token.IsCancellationRequested)
         {
@@ -89,7 +91,7 @@ public class PlayHandler
             if (_client.IsConnected)
             {
                 _client.Send(games);
-                Log.Logger.Information("Sent CMsgClientGamesPlayed");
+                _logger.Information("Sent CMsgClientGamesPlayed");
             }
         }
         finally

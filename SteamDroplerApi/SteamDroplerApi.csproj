@@ -5,6 +5,7 @@
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
         <SelfContained>true</SelfContained>
+        <ServerGarbageCollection>false</ServerGarbageCollection>
         <RuntimeIdentifiers>linux-x64;win-x64;linux-arm64;win-arm64</RuntimeIdentifiers>
     </PropertyGroup>
 
@@ -19,6 +20,7 @@
 
     <ItemGroup>
       <ProjectReference Include="..\SteamDroplerApi.Core\SteamDroplerApi.Core.csproj" />
+      <ProjectReference Include="..\SteamDroplerApi.Worker\SteamDroplerApi.Worker.csproj" />
     </ItemGroup>
 
     <ItemGroup>

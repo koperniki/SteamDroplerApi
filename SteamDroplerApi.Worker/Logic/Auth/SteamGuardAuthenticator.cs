@@ -58,10 +58,7 @@ public class SteamGuardAuthenticator
             time >>= 8;
         }
 
-        var hmacGenerator = new HMACSHA1
-        {
-            Key = sharedSecretArray
-        };
+        using var hmacGenerator = new HMACSHA1(sharedSecretArray);
 
         byte[] hashedData = hmacGenerator.ComputeHash(timeArray);
         byte[] codeArray = new byte[5];

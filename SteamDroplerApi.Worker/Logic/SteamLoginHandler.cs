@@ -9,7 +9,7 @@ using SteamKit2.Internal;
 
 namespace SteamDroplerApi.Worker.Logic
 {
-    public class SteamLoginHandler
+    public sealed class SteamLoginHandler : IDisposable
     {
         private const int MaxConnectRetries = 5;
 
@@ -17,11 +17,14 @@ namespace SteamDroplerApi.Worker.Logic
         private readonly SteamClient _client;
         private readonly SteamUser _sUser;
         private readonly Account _steamAccount;
+        private readonly ILogger _logger;
         private readonly TaskCompletionSource<EResult> _loginTcs;
         private readonly SemaphoreSlim _tokenRefreshLock = new(1, 1);
         private readonly Action? _onSessionDisconnected;
+        private readonly List<IDisposable> _subscriptions = new(4);
 
         private CancellationToken _cancellationToken;
+        private CancellationTokenRegistration _cancelRegistration;
         private string? _refreshToken;
         private string? _accessToken;
         private string? _guardData;
@@ -31,30 +34,49 @@ namespace SteamDroplerApi.Worker.Logic
         private bool _isLoggedIn;
         private bool _reconnectingForRetry;
         private EResult? _lastLoggedOffResult;
+        private int _disposed;
 
-        public SteamLoginHandler(AccountTracker accountTracker, SteamClient client, CallbackManager manager, Action? onSessionDisconnected = null)
+        public SteamLoginHandler(AccountTracker accountTracker, SteamClient client, CallbackManager manager, ILogger logger, Action? onSessionDisconnected = null)
         {
             _steamAccount = accountTracker.Account;
             _accountTracker = accountTracker;
             _client = client;
+            _logger = logger;
             _onSessionDisconnected = onSessionDisconnected;
             _sUser = _client.GetRequiredHandler<SteamUser>();
 
             _loginTcs = new TaskCompletionSource<EResult>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-            manager.Subscribe<SteamClient.ConnectedCallback>(OnConnected);
-            manager.Subscribe<SteamClient.DisconnectedCallback>(OnDisconnected);
-            manager.Subscribe<SteamUser.LoggedOnCallback>(OnLoggedOn);
-            manager.Subscribe<SteamUser.LoggedOffCallback>(OnLoggedOff);
+            _subscriptions.Add(manager.Subscribe<SteamClient.ConnectedCallback>(OnConnected));
+            _subscriptions.Add(manager.Subscribe<SteamClient.DisconnectedCallback>(OnDisconnected));
+            _subscriptions.Add(manager.Subscribe<SteamUser.LoggedOnCallback>(OnLoggedOn));
+            _subscriptions.Add(manager.Subscribe<SteamUser.LoggedOffCallback>(OnLoggedOff));
         }
 
         public Task<EResult> Login(CancellationToken cancellationToken = default)
         {
             _cancellationToken = cancellationToken;
-            cancellationToken.Register(() => _loginTcs.TrySetCanceled(cancellationToken));
+            _cancelRegistration.Dispose();
+            _cancelRegistration = cancellationToken.Register(() => _loginTcs.TrySetCanceled(cancellationToken));
             _ = _accountTracker.ReportStatus(BotStatus.Connecting);
             _client.Connect();
             return _loginTcs.Task;
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            {
+                return;
+            }
+
+            _cancelRegistration.Dispose();
+            foreach (var sub in _subscriptions)
+            {
+                sub.Dispose();
+            }
+            _subscriptions.Clear();
+            _tokenRefreshLock.Dispose();
         }
 
         public async Task<string?> EnsureValidAccessTokenAsync(bool forceRefresh = false)
@@ -96,7 +118,7 @@ namespace SteamDroplerApi.Worker.Logic
             }
             catch (Exception ex)
             {
-                Log.Logger.Warning(ex, "Failed to refresh Steam access token for '{name}'", _steamAccount.Name);
+                _logger.Warning(ex, "Failed to refresh Steam access token for '{name}'", _steamAccount.Name);
                 return _accessToken;
             }
             finally
@@ -107,7 +129,7 @@ namespace SteamDroplerApi.Worker.Logic
 
         private async Task OnConnected(SteamClient.ConnectedCallback callback)
         {
-            Log.Logger.Information("Connected to Steam ({endpoint})! Logging in '{name}'...",
+            _logger.Information("Connected to Steam ({endpoint})! Logging in '{name}'...",
                 _client.CurrentEndPoint, _steamAccount.Name);
             await _accountTracker.ReportStatus(BotStatus.LoggingIn).ConfigureAwait(false);
 
@@ -172,13 +194,13 @@ namespace SteamDroplerApi.Worker.Logic
             catch (AuthenticationException e)
             {
                 await _accountTracker.LoginWithError($"{e.Result}: {e.Message}").ConfigureAwait(false);
-                Log.Logger.Error(e, "Authentication failed with {result}", e.Result);
+                _logger.Error(e, "Authentication failed with {result}", e.Result);
                 _loginTcs.TrySetResult(e.Result);
             }
             catch (Exception e)
             {
                 await _accountTracker.LoginWithError(e.Message).ConfigureAwait(false);
-                Log.Logger.Error(e, "Error while logging in");
+                _logger.Error(e, "Error while logging in");
                 _loginTcs.TrySetResult(EResult.UnexpectedError);
             }
         }
@@ -207,7 +229,7 @@ namespace SteamDroplerApi.Worker.Logic
             if (!_isLoggedIn && !callback.UserInitiated && _retryCount < MaxConnectRetries && !_cancellationToken.IsCancellationRequested)
             {
                 _retryCount++;
-                Log.Logger.Warning("Disconnected during login, retrying next CM server ({attempt}/{max})",
+                _logger.Warning("Disconnected during login, retrying next CM server ({attempt}/{max})",
                     _retryCount, MaxConnectRetries);
                 try
                 {
@@ -226,7 +248,7 @@ namespace SteamDroplerApi.Worker.Logic
                 ? $"LoggedOff: {_lastLoggedOffResult.Value}"
                 : "Connection lost";
 
-            Log.Logger.Information("Disconnected from Steam (userInitiated: {userInitiated}, reason: {reason})",
+            _logger.Information("Disconnected from Steam (userInitiated: {userInitiated}, reason: {reason})",
                 callback.UserInitiated, reason);
             _loginTcs.TrySetResult(EResult.NoConnection);
 
@@ -239,7 +261,7 @@ namespace SteamDroplerApi.Worker.Logic
 
         private async Task OnLoggedOn(SteamUser.LoggedOnCallback callback)
         {
-            Log.Logger.Information("OnLoggedOn with result {result} / {extResult}", callback.Result, callback.ExtendedResult);
+            _logger.Information("OnLoggedOn with result {result} / {extResult}", callback.Result, callback.ExtendedResult);
 
             if (callback.Result == EResult.OK)
             {
@@ -248,14 +270,14 @@ namespace SteamDroplerApi.Worker.Logic
                 await EnsureValidAccessTokenAsync(forceRefresh: false).ConfigureAwait(false);
                 await _accountTracker.LoggedIn(_client.SteamID!, _refreshToken!, _accessToken, _guardData).ConfigureAwait(false);
 
-                Log.Logger.Information("Successful login for '{name}' (SteamID: {steamId})", _steamAccount.Name, _client.SteamID);
+                _logger.Information("Successful login for '{name}' (SteamID: {steamId})", _steamAccount.Name, _client.SteamID);
                 _loginTcs.TrySetResult(EResult.OK);
                 return;
             }
 
             if (_usedStoredToken && callback.Result is EResult.Expired or EResult.AccessDenied or EResult.InvalidPassword or EResult.AccountLogonDenied)
             {
-                Log.Logger.Warning("Stored refresh token rejected ({result}), clearing token and falling back to full auth",
+                _logger.Warning("Stored refresh token rejected ({result}), clearing token and falling back to full auth",
                     callback.Result);
                 await _accountTracker.TokenExpired().ConfigureAwait(false);
                 _refreshToken = null;
@@ -278,7 +300,7 @@ namespace SteamDroplerApi.Worker.Logic
                 _retryCount < MaxConnectRetries && !_cancellationToken.IsCancellationRequested)
             {
                 _retryCount++;
-                Log.Logger.Warning("CM server rejected logon with {result}, switching to next server ({attempt}/{max})",
+                _logger.Warning("CM server rejected logon with {result}, switching to next server ({attempt}/{max})",
                     callback.Result, _retryCount, MaxConnectRetries);
                 try
                 {
@@ -294,7 +316,7 @@ namespace SteamDroplerApi.Worker.Logic
                 }
             }
 
-            Log.Logger.Warning("Unable to logon to Steam: {result} / {extResult}", callback.Result, callback.ExtendedResult);
+            _logger.Warning("Unable to logon to Steam: {result} / {extResult}", callback.Result, callback.ExtendedResult);
             await _accountTracker.LoginWithError($"{callback.Result} / {callback.ExtendedResult}").ConfigureAwait(false);
             _loginTcs.TrySetResult(callback.Result);
         }
@@ -302,7 +324,7 @@ namespace SteamDroplerApi.Worker.Logic
         private void OnLoggedOff(SteamUser.LoggedOffCallback callback)
         {
             _lastLoggedOffResult = callback.Result;
-            Log.Logger.Warning("Logged off of Steam: {result}", callback.Result);
+            _logger.Warning("Logged off of Steam: {result}", callback.Result);
         }
     }
 }

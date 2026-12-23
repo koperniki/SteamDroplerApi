@@ -1,6 +1,4 @@
 ﻿using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.SignalR;
-using SteamDroplerApi.Core;
 using SteamDroplerApi.Core.Services;
 
 namespace SteamDroplerApi.Controllers;
@@ -10,14 +8,16 @@ namespace SteamDroplerApi.Controllers;
 public class LicensingController : Controller
 {
     private readonly ILogger<LicensingController> _logger;
-    private readonly IHubContext<WorkerHub, IWorkerHub> _hub;
+    private readonly WorkerService _workerService;
     private readonly AccountConfigService _accountConfigService;
 
-    public LicensingController(ILogger<LicensingController> logger, IHubContext<WorkerHub, IWorkerHub> hub,
+    public LicensingController(
+        ILogger<LicensingController> logger,
+        WorkerService workerService,
         AccountConfigService accountConfigService)
     {
         _logger = logger;
-        _hub = hub;
+        _workerService = workerService;
         _accountConfigService = accountConfigService;
     }
 
@@ -25,13 +25,13 @@ public class LicensingController : Controller
     public async Task AddApps(List<uint> apps)
     {
         await _accountConfigService.AddApps(apps);
-        await _hub.Clients.All.AddApps(apps);
+        await _workerService.AddAppsToAllAsync(apps);
     }
 
     [HttpPost("addPackage")]
     public async Task AddPackage(uint packageId)
     {
         await _accountConfigService.AddPackage(packageId);
-        await _hub.Clients.All.AddPackage(packageId);
+        await _workerService.AddPackageToAllAsync(packageId);
     }
 }

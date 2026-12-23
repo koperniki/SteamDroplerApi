@@ -30,7 +30,6 @@ public class AccountController : ControllerBase
     private readonly ItemDescriptionService _itemDescriptionService;
     private readonly DashboardStateService _dashboardStateService;
     private readonly WorkerService _workerService;
-    private readonly IHubContext<WorkerHub, IWorkerHub> _workerHub;
     private readonly IHubContext<UiHub, IUiHubClient> _uiHub;
 
     public AccountController(
@@ -41,7 +40,6 @@ public class AccountController : ControllerBase
         ItemDescriptionService itemDescriptionService,
         DashboardStateService dashboardStateService,
         WorkerService workerService,
-        IHubContext<WorkerHub, IWorkerHub> workerHub,
         IHubContext<UiHub, IUiHubClient> uiHub)
     {
         _logger = logger;
@@ -51,7 +49,6 @@ public class AccountController : ControllerBase
         _itemDescriptionService = itemDescriptionService;
         _dashboardStateService = dashboardStateService;
         _workerService = workerService;
-        _workerHub = workerHub;
         _uiHub = uiHub;
     }
 
@@ -173,15 +170,11 @@ public class AccountController : ControllerBase
         }
 
         await _accountConfigService.AddAppsToAccount(account.Name, request.AppIds);
-        var connectionId = _workerService.GetConnectionIdByAccountName(account.Name);
-        if (!string.IsNullOrEmpty(connectionId))
-        {
-            await _workerHub.Clients.Client(connectionId).AddApps(request.AppIds);
-        }
+        var sentToActiveWorker = await _workerService.AddAppsToAccountAsync(account.Name, request.AppIds);
 
         _logger.LogInformation("Account {account}: queued free license apps [{apps}]",
             account.Name, string.Join(", ", request.AppIds));
-        return Ok(new { account = account.Name, appIds = request.AppIds, sentToActiveWorker = !string.IsNullOrEmpty(connectionId) });
+        return Ok(new { account = account.Name, appIds = request.AppIds, sentToActiveWorker });
     }
 
     [HttpPost("{accountName}/addPackage")]
@@ -199,15 +192,11 @@ public class AccountController : ControllerBase
         }
 
         await _accountConfigService.AddPackageToAccount(account.Name, request.PackageId);
-        var connectionId = _workerService.GetConnectionIdByAccountName(account.Name);
-        if (!string.IsNullOrEmpty(connectionId))
-        {
-            await _workerHub.Clients.Client(connectionId).AddPackage(request.PackageId);
-        }
+        var sentToActiveWorker = await _workerService.AddPackageToAccountAsync(account.Name, request.PackageId);
 
         _logger.LogInformation("Account {account}: queued free license package {packageId}",
             account.Name, request.PackageId);
-        return Ok(new { account = account.Name, packageId = request.PackageId, sentToActiveWorker = !string.IsNullOrEmpty(connectionId) });
+        return Ok(new { account = account.Name, packageId = request.PackageId, sentToActiveWorker });
     }
 
     [HttpPost("{accountName}/resetAndRelogin")]
@@ -303,7 +292,7 @@ public class AccountController : ControllerBase
 
         await _mainConfigService.UpdateDropConfigAsync(normalized);
         await _descriptionService.RefreshMissingDescriptionsAsync();
-        await _workerHub.Clients.All.UpdateDropConfig(normalized);
+        _workerService.UpdateDropConfigForAll(normalized);
 
         var names = _descriptionService.SteamDescriptions?.Apps
             .ToDictionary(kv => kv.Key, kv => kv.Value.Name ?? string.Empty)

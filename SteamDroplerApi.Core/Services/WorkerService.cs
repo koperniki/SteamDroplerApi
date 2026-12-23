@@ -6,23 +6,30 @@ namespace SteamDroplerApi.Core.Services;
 
 public class WorkerService
 {
+    private static int _serverRecordMod = 1;
 
     private readonly CancellationTokenSource _cts = new();
     private Task? _task;
     private MainConfig? _mainConfig;
-    private readonly ConcurrentDictionary<string, AccountDomainWorkerProxy> _dict = new();
+    private readonly ConcurrentDictionary<string, AccountBotRunner> _dict = new();
     private readonly ILogger<WorkerService> _logger;
     private readonly AccountConfigService _accountConfigService;
     private readonly MainConfigService _mainConfigService;
+    private readonly IBotSessionFactory _sessionFactory;
+    private readonly IBotHostCallbacks _callbacks;
 
-    public WorkerService(ILogger<WorkerService> logger,
+    public WorkerService(
+        ILogger<WorkerService> logger,
         AccountConfigService accountConfigService,
-        MainConfigService mainConfigService)
+        MainConfigService mainConfigService,
+        IBotSessionFactory sessionFactory,
+        IBotHostCallbacks callbacks)
     {
         _logger = logger;
         _accountConfigService = accountConfigService;
         _mainConfigService = mainConfigService;
-       
+        _sessionFactory = sessionFactory;
+        _callbacks = callbacks;
     }
 
     public Task StartAsync()
@@ -47,22 +54,25 @@ public class WorkerService
         }
     }
 
-    public Task WorkerConnected(string workerId, string connectionId)
+    public string? GetActiveSessionId(string workerId)
     {
-        if (_dict.TryGetValue(workerId, out var proxy))
-        {
-            proxy.WorkerConnected(connectionId);
-        }
-        return Task.CompletedTask;
+        return _dict.TryGetValue(workerId, out var runner) ? runner.ActiveSessionId : null;
     }
 
-    public Task<Account?> GetAccount(string workerId)
+    private static int GetNextServerRecordMod()
     {
-        if (_dict.TryGetValue(workerId, out var proxy))
-        {
-            return Task.FromResult<Account?>(proxy.Account);
-        }
-        return Task.FromResult<Account?>(null);
+        var next = Interlocked.Increment(ref _serverRecordMod) & int.MaxValue;
+        return next == 0 ? 1 : next;
+    }
+
+    private AccountBotRunner CreateRunner(Account account)
+    {
+        return new AccountBotRunner(
+            account,
+            _mainConfig!,
+            _sessionFactory,
+            _callbacks,
+            GetNextServerRecordMod);
     }
 
     private async Task RunWorkers(CancellationToken token)
@@ -92,8 +102,8 @@ public class WorkerService
                 account.Config.SharedSecret = sharedSecret;
             }
 
-            var proxy = new AccountDomainWorkerProxy(account, _mainConfig!);
-            _dict[proxy.ProxyId] = proxy;
+            var runner = CreateRunner(account);
+            _dict[runner.ProxyId] = runner;
         }
 
         if (_mainConfig!.DropOnceAndStop)
@@ -145,7 +155,7 @@ public class WorkerService
         {
             try
             {
-                await pair.Value.Kill();
+                await pair.Value.DisposeAsync();
                 _logger.LogInformation("Account {account}: worker stopped.", pair.Value.Account.Name);
             }
             catch (Exception e)
@@ -153,49 +163,77 @@ public class WorkerService
                 _logger.LogWarning(e, "Account {account}: failed to stop worker cleanly.", pair.Value.Account.Name);
             }
         }
-        
     }
 
-    public async Task Reload(string workerId, string? expectedConnectionId = null)
+    public async Task Reload(string workerId, string? expectedSessionId = null)
     {
-        if (_dict.TryGetValue(workerId, out var proxy))
+        if (_dict.TryGetValue(workerId, out var runner))
         {
-            if (proxy.IsCompleted)
+            if (runner.IsCompleted)
             {
-                await proxy.Kill();
+                await runner.KillAsync();
                 return;
             }
 
-            await proxy.Reload(expectedConnectionId);
+            await runner.ReloadAsync(expectedSessionId);
         }
     }
 
     public void MarkCompleted(string workerId)
     {
-        if (_dict.TryGetValue(workerId, out var proxy))
+        if (_dict.TryGetValue(workerId, out var runner))
         {
-            proxy.MarkCompleted();
+            runner.MarkCompleted();
         }
     }
 
     public bool IsCompleted(string workerId)
     {
-        return _dict.TryGetValue(workerId, out var proxy) && proxy.IsCompleted;
+        return _dict.TryGetValue(workerId, out var runner) && runner.IsCompleted;
     }
 
     public async Task CleanupCompleted(string workerId)
     {
-        if (_dict.TryGetValue(workerId, out var proxy))
+        if (_dict.TryGetValue(workerId, out var runner))
         {
-            await proxy.Kill();
+            await runner.KillAsync();
         }
     }
 
-    public string? GetConnectionIdByAccountName(string accountName)
+    public async Task<bool> AddAppsToAccountAsync(string accountName, List<uint> appIds)
     {
-        var proxy = _dict.Values.FirstOrDefault(p =>
-            p.Account.Name.Equals(accountName, StringComparison.OrdinalIgnoreCase));
-        return proxy?.ConnectionId;
+        var runner = FindRunnerByAccountName(accountName);
+        return runner != null && await runner.AddAppsAsync(appIds);
+    }
+
+    public async Task<bool> AddPackageToAccountAsync(string accountName, uint packageId)
+    {
+        var runner = FindRunnerByAccountName(accountName);
+        return runner != null && await runner.AddPackageAsync(packageId);
+    }
+
+    public async Task AddAppsToAllAsync(List<uint> appIds)
+    {
+        foreach (var runner in _dict.Values)
+        {
+            await runner.AddAppsAsync(appIds);
+        }
+    }
+
+    public async Task AddPackageToAllAsync(uint packageId)
+    {
+        foreach (var runner in _dict.Values)
+        {
+            await runner.AddPackageAsync(packageId);
+        }
+    }
+
+    public void UpdateDropConfigForAll(List<DropConfig> dropConfig)
+    {
+        foreach (var runner in _dict.Values)
+        {
+            runner.UpdateDropConfig(dropConfig);
+        }
     }
 
     public async Task<bool> ResetAndRestartAccountAsync(string accountName)
@@ -206,12 +244,10 @@ public class WorkerService
             return false;
         }
 
-        var proxy = _dict.Values.FirstOrDefault(p =>
-            p.Account.Name.Equals(accountName, StringComparison.OrdinalIgnoreCase));
-
-        if (proxy != null)
+        var runner = FindRunnerByAccountName(accountName);
+        if (runner != null)
         {
-            await proxy.ResetForRestartAsync();
+            await runner.ResetForRestartAsync();
             return true;
         }
 
@@ -232,8 +268,8 @@ public class WorkerService
 
             account.Status = BotStatus.Starting;
             account.CurrentError = null;
-            var newProxy = new AccountDomainWorkerProxy(account, _mainConfig);
-            _dict[newProxy.ProxyId] = newProxy;
+            var newRunner = CreateRunner(account);
+            _dict[newRunner.ProxyId] = newRunner;
             return true;
         }
 
@@ -248,15 +284,15 @@ public class WorkerService
             return (false, "Account not found");
         }
 
-        var proxy = _dict.Values.FirstOrDefault(p =>
-            p.Account.Name.Equals(accountName, StringComparison.OrdinalIgnoreCase));
+        var runner = FindRunnerByAccountName(accountName);
 
         if (!enabled)
         {
-            if (proxy != null)
+            if (runner != null)
             {
-                await proxy.DisableAsync();
-                _dict.TryRemove(proxy.ProxyId, out _);
+                await runner.DisableAsync();
+                _dict.TryRemove(runner.ProxyId, out _);
+                await runner.DisposeAsync();
             }
             else
             {
@@ -291,17 +327,23 @@ public class WorkerService
         account.CurrentError = null;
         account.Status = BotStatus.Starting;
 
-        if (proxy != null)
+        if (runner != null)
         {
-            await proxy.ResetForRestartAsync();
+            await runner.ResetForRestartAsync();
         }
         else
         {
-            var newProxy = new AccountDomainWorkerProxy(account, _mainConfig);
-            _dict[newProxy.ProxyId] = newProxy;
+            var newRunner = CreateRunner(account);
+            _dict[newRunner.ProxyId] = newRunner;
         }
 
         _logger.LogInformation("Account {account}: bot enabled.", account.Name);
         return (true, null);
+    }
+
+    private AccountBotRunner? FindRunnerByAccountName(string accountName)
+    {
+        return _dict.Values.FirstOrDefault(p =>
+            p.Account.Name.Equals(accountName, StringComparison.OrdinalIgnoreCase));
     }
 }

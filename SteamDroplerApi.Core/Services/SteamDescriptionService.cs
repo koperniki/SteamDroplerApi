@@ -58,7 +58,7 @@ public class SteamDescriptionService
 
     private async Task UpdateAppsDescription()
     {
-        var restClient = new RestClient("https://store.steampowered.com/");
+        using var restClient = new RestClient("https://store.steampowered.com/");
         if (SteamDescriptions!.RefreshApps)
         {
             SteamDescriptions.Apps.Clear();

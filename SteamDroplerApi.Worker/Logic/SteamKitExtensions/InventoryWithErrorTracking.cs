@@ -6,6 +6,7 @@ namespace SteamDroplerApi.Worker.Logic.SteamKitExtensions;
 
 public sealed class InventoryWithErrorTracking : Inventory
 {
+    private const int MaxTrackedErrors = 512;
     private readonly ConcurrentDictionary<ulong, string> _errorMessages = new();
 
     public override void HandleResponseMsg(string methodName, PacketClientMsgProtobuf packetMsg)
@@ -15,6 +16,11 @@ public sealed class InventoryWithErrorTracking : Inventory
         var errorMessage = protoHeader.error_message;
         if (jobId != 0 && !string.IsNullOrEmpty(errorMessage))
         {
+            if (_errorMessages.Count >= MaxTrackedErrors)
+            {
+                _errorMessages.Clear();
+            }
+
             _errorMessages[jobId] = errorMessage;
         }
 

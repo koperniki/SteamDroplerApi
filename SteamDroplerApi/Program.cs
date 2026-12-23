@@ -4,7 +4,9 @@ using Serilog;
 using Serilog.Core;
 using Serilog.Events;
 using SteamDroplerApi;
+using SteamDroplerApi.Core;
 using SteamDroplerApi.Core.Services;
+using SteamDroplerApi.Worker;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.WebHost.UseUrls("http://localhost:7832");
@@ -25,6 +27,8 @@ builder.Services.AddSingleton<MainConfigService>();
 builder.Services.AddSingleton<AccountConfigService>();
 builder.Services.AddSingleton<GoogleSheetsService>();
 builder.Services.AddSingleton<AppSystemService>();
+builder.Services.AddSingleton<IBotSessionFactory, SteamBotSessionFactory>();
+builder.Services.AddSingleton<IBotHostCallbacks, BotHostBridge>();
 builder.Services.AddSingleton<WorkerService>();
 builder.Services.AddSingleton<DropService>();
 builder.Services.AddSingleton<SteamDescriptionService>();
@@ -55,7 +59,6 @@ app.UseSwaggerUI();
 app.UseDefaultFiles();
 app.UseStaticFiles();
 app.MapControllers();
-app.MapHub<WorkerHub>("/worker");
 app.MapHub<UiHub>("/ui-hub");
 app.MapFallbackToFile("index.html");
 

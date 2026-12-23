@@ -72,12 +72,6 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - name: Restore worker dependencies
-        run: dotnet restore ./SteamDroplerApi.Worker/SteamDroplerApi.Worker.csproj -r ${{ matrix.rid }}
-
-      - name: Publish worker application (${{ matrix.rid }})
-        run: dotnet publish ./SteamDroplerApi.Worker/SteamDroplerApi.Worker.csproj /p:DebugType=None /p:DebugSymbols=false -c Release -r ${{ matrix.rid }} --self-contained --no-restore -p:PublishSingleFile=false -o ./${{ matrix.artifact }}
-
       - name: Restore api dependencies
         run: dotnet restore ./SteamDroplerApi/SteamDroplerApi.csproj -r ${{ matrix.rid }}
 

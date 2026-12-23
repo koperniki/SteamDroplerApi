@@ -14,17 +14,19 @@ public class DropHandler
     private readonly MainConfig _mainConfig;
     private readonly HashSet<uint> _skipGames;
     private readonly SemaphoreSlim _sendGate;
+    private readonly ILogger _logger;
     private readonly InventoryWithErrorTracking _inventoryService;
     private readonly Dictionary<uint, DateTime> _times;
 
     public DropHandler(AccountTracker accountTracker, SteamClient client, MainConfig mainConfig,
-        HashSet<uint> skipGames, SemaphoreSlim sendGate)
+        HashSet<uint> skipGames, SemaphoreSlim sendGate, ILogger logger)
     {
         _accountTracker = accountTracker;
         _client = client;
         _mainConfig = mainConfig;
         _skipGames = skipGames;
         _sendGate = sendGate;
+        _logger = logger;
         var steamUnifiedMessages = client.GetRequiredHandler<SteamUnifiedMessages>();
         _inventoryService = steamUnifiedMessages.CreateService<InventoryWithErrorTracking>();
         _times = new Dictionary<uint, DateTime>();
@@ -111,7 +113,7 @@ public class DropHandler
                 }
                 catch (Exception e)
                 {
-                    Log.Error(e, "Error while DropOnceAsync");
+                    _logger.Error(e, "Error while DropOnceAsync");
                 }
             }
         }
@@ -148,9 +150,13 @@ public class DropHandler
                     await TryDropItem(token, dropConfig.GameId, itemId);
                     await Task.Delay(_mainConfig.IdDropCooldown * 1000, token);
                 }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    return;
+                }
                 catch (Exception e)
                 {
-                    Log.Error(e, "Error while DropTask");
+                    _logger.Error(e, "Error while DropTask");
                 }
             }
 
@@ -212,7 +218,7 @@ public class DropHandler
                 appid = gameId,
                 itemdefid = itemId
             };
-            Log.Logger.Information("Requesting drop (ConsumePlaytime): gameId={gameId}, itemDefId={itemId}",
+            _logger.Information("Requesting drop (ConsumePlaytime): gameId={gameId}, itemDefId={itemId}",
                 gameId, itemId);
             try
             {
@@ -239,14 +245,14 @@ public class DropHandler
                 if (response.Result == EResult.Fail && !string.IsNullOrEmpty(errorMessage) &&
                     errorMessage == "User must be allowed to play game to access inventory.")
                 {
-                    Log.Logger.Information("Game {gameId} is not owned on this account ({result}) — adding to skip list",
+                    _logger.Information("Game {gameId} is not owned on this account ({result}) — adding to skip list",
                         gameId, errorMessage);
                     _skipGames.Add(gameId);
                 }
 
                 if (!string.IsNullOrEmpty(result.item_json) && result.item_json != "[]")
                 {
-                    Log.Logger.Information("ItemDropped: {result}", result.item_json);
+                    _logger.Information("ItemDropped: {result}", result.item_json);
                     await _accountTracker.ItemDropped(result.item_json);
                 }
 
@@ -259,8 +265,8 @@ public class DropHandler
                     return;
                 }
 
-                Log.Logger.Error(e, "Error while requesting drop for gameId={gameId}, itemDefId={itemId}", gameId, itemId);
-                Log.Logger.Information("Retrying drop request for gameId={gameId}, itemDefId={itemId} in {cooldown}s",
+                _logger.Error(e, "Error while requesting drop for gameId={gameId}, itemDefId={itemId}", gameId, itemId);
+                _logger.Information("Retrying drop request for gameId={gameId}, itemDefId={itemId} in {cooldown}s",
                     gameId, itemId, _mainConfig.IdDropErrorCooldown);
                 await Task.Delay(_mainConfig.IdDropErrorCooldown * 1000, token);
             }

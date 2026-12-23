@@ -23,14 +23,18 @@ public class SteamWebHandler
 
     private readonly SteamClient _steamClient;
     private readonly SteamLoginHandler _loginHandler;
+    private readonly ILogger _logger;
+    private readonly IWebProxy? _proxy;
     private CookieContainer _cookieContainer = new();
     private string _sessionId = string.Empty;
     private bool _initialized;
 
-    public SteamWebHandler(SteamClient steamClient, SteamLoginHandler loginHandler)
+    public SteamWebHandler(SteamClient steamClient, SteamLoginHandler loginHandler, ILogger logger, IWebProxy? proxy = null)
     {
         _steamClient = steamClient;
         _loginHandler = loginHandler;
+        _logger = logger;
+        _proxy = proxy;
     }
 
     public async Task<bool> TryAddFreeLicensePackage(uint packageId)
@@ -78,7 +82,7 @@ public class SteamWebHandler
         var accessToken = await _loginHandler.EnsureValidAccessTokenAsync(forceRefresh).ConfigureAwait(false);
         if (string.IsNullOrEmpty(accessToken))
         {
-            Log.Logger.Warning("AccessToken is unavailable; Steam web session could not be initialized");
+            _logger.Warning("AccessToken is unavailable; Steam web session could not be initialized");
             return;
         }
 
@@ -101,6 +105,7 @@ public class SteamWebHandler
 
     private RestClient CreateRestClient() => new(new RestClientOptions
     {
-        CookieContainer = _cookieContainer
+        CookieContainer = _cookieContainer,
+        Proxy = _proxy
     });
 }

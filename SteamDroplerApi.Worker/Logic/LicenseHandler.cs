@@ -9,20 +9,22 @@ public class LicenseHandler
     private readonly SteamWebHandler _steamWebHandler;
     private readonly AccountTracker _accountTracker;
     private readonly SemaphoreSlim _sendGate;
+    private readonly ILogger _logger;
     private readonly SteamApps _steamApps;
 
-    public LicenseHandler(SteamClient client, SteamWebHandler steamWebHandler, AccountTracker accountTracker, SemaphoreSlim sendGate)
+    public LicenseHandler(SteamClient client, SteamWebHandler steamWebHandler, AccountTracker accountTracker, SemaphoreSlim sendGate, ILogger logger)
     {
         _client = client;
         _steamWebHandler = steamWebHandler;
         _accountTracker = accountTracker;
         _sendGate = sendGate;
+        _logger = logger;
         _steamApps = _client.GetHandler<SteamApps>()!;
     }
 
     public async Task InitCheck()
     {
-        Log.Logger.Information("Try add license apps");
+        _logger.Information("Try add license apps");
         await AddFreeLicenseApp(_accountTracker.Account.RunConfig.AppsToAdd);
         foreach (var packageId in _accountTracker.Account.RunConfig.PackagesToAdd)
         {
@@ -61,7 +63,7 @@ public class LicenseHandler
         }
         catch (Exception e)
         {
-            Log.Error(e, "Error while AddFreeLicenseApp");
+            _logger.Error(e, "Error while AddFreeLicenseApp");
         }
     }
 
@@ -73,7 +75,7 @@ public class LicenseHandler
         }
         catch (Exception e)
         {
-            Log.Error(e, "Error while AddFreeLicensePackage");
+            _logger.Error(e, "Error while AddFreeLicensePackage");
         }
     }
 }
