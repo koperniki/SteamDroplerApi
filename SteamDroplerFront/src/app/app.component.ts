@@ -77,7 +77,9 @@ export class AppComponent implements OnInit, OnDestroy {
         acc.name.toLowerCase().includes(query) ||
         (acc.steamId ?? '').toLowerCase().includes(query) ||
         acc.status.toLowerCase().includes(query) ||
-        (acc.error ?? '').toLowerCase().includes(query)
+        (acc.error ?? '').toLowerCase().includes(query) ||
+        (acc.lastDrop?.itemName ?? '').toLowerCase().includes(query) ||
+        (acc.lastDrop?.rarity ?? '').toLowerCase().includes(query)
       );
     });
 
@@ -220,10 +222,104 @@ export class AppComponent implements OnInit, OnDestroy {
     if (!drop) {
       return '—';
     }
-    if (drop.timestamp || drop.game || drop.itemDef) {
-      return `${drop.timestamp} - ${drop.game} - ${drop.itemDef}`;
+    const itemLabel = drop.itemName || drop.itemDef;
+    if (drop.timestamp || drop.game || itemLabel) {
+      return `${drop.timestamp} - ${drop.game} - ${itemLabel}`;
     }
     return drop.rawLine;
+  }
+
+  dropMetaPrefix(drop: DropRecord): string {
+    const parts = [drop.timestamp, drop.game].filter((v) => !!v);
+    return parts.join(' · ');
+  }
+
+  dropItemLabel(drop: DropRecord): string {
+    if (drop.itemName) {
+      return drop.itemName;
+    }
+    return drop.itemDef ? `ItemDef ${drop.itemDef}` : drop.rawLine;
+  }
+
+  dropItemTitle(drop: DropRecord): string {
+    const parts: string[] = [];
+    if (drop.itemName) {
+      parts.push(drop.itemName);
+    }
+    if (drop.rarity) {
+      parts.push(`Редкость: ${drop.rarity}`);
+    }
+    if (drop.itemDef) {
+      parts.push(`ItemDef: ${drop.itemDef}`);
+    }
+    if (drop.game) {
+      parts.push(drop.game);
+    }
+    return parts.join(' | ');
+  }
+
+  rarityClass(drop: DropRecord | null | undefined): string {
+    const tier = (drop?.rarityTier ?? 'unknown').toLowerCase();
+    switch (tier) {
+      case 'common':
+      case 'uncommon':
+      case 'rare':
+      case 'mythical':
+      case 'legendary':
+      case 'ancient':
+      case 'immortal':
+        return `rarity-${tier}`;
+      default:
+        return 'rarity-unknown';
+    }
+  }
+
+  private static readonly ICON_CDN_HOSTS = [
+    'community.akamai.steamstatic.com',
+    'steamcommunity-a.akamaihd.net',
+    'community.cloudflare.steamstatic.com',
+    'community.fastly.steamstatic.com'
+  ];
+
+  onIconError(event: Event): void {
+    const img = event.target as HTMLImageElement | null;
+    if (!img) {
+      return;
+    }
+
+    const match = /\/economy\/image\/(.+)$/.exec(img.src);
+    if (!match) {
+      img.style.display = 'none';
+      return;
+    }
+
+    const path = match[1];
+    const currentIdx = Number(img.dataset['cdnIdx'] ?? '0');
+    const currentHost = (() => {
+      try {
+        return new URL(img.src).host.toLowerCase();
+      } catch {
+        return '';
+      }
+    })();
+
+    for (let nextIdx = currentIdx; nextIdx < AppComponent.ICON_CDN_HOSTS.length; nextIdx++) {
+      const candidateHost = AppComponent.ICON_CDN_HOSTS[nextIdx];
+      if (candidateHost !== currentHost) {
+        img.dataset['cdnIdx'] = String(nextIdx + 1);
+        img.src = `https://${candidateHost}/economy/image/${path}`;
+        return;
+      }
+    }
+
+    img.style.display = 'none';
+  }
+
+  rarityStyle(drop: DropRecord | null | undefined): Record<string, string> {
+    if (drop?.rarityColor) {
+      return { '--rarity-color': drop.rarityColor };
+    }
+    return {};
   }
 
   statusLabel(status: string): string {

@@ -7,6 +7,7 @@ public interface IUiHubClient
 {
     Task AccountUpdated(AccountDashboardDto account);
     Task DropAdded(string accountName, DropRecordDto drop, int accountDropCount, int totalDropCount);
+    Task ItemMappingsUpdated(List<SteamItemDescription> items);
     Task WorkerLog(string accountName, string line);
 }
 

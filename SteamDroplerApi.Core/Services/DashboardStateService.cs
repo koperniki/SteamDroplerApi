@@ -11,6 +11,8 @@ public sealed partial class DashboardStateService
     private static readonly string AccountRunConfigPath =
         Path.Combine(ConfigsPathResolver.GetConfigsRoot(), "Accounts", "Run");
 
+    private readonly ItemDescriptionService _itemDescriptionService;
+
     private readonly ConcurrentDictionary<string, ConcurrentQueue<string>> _workerLogs =
         new(StringComparer.OrdinalIgnoreCase);
 
@@ -20,7 +22,12 @@ public sealed partial class DashboardStateService
     private readonly ConcurrentDictionary<string, DropRecordDto?> _lastDrops =
         new(StringComparer.OrdinalIgnoreCase);
 
-    [GeneratedRegex(@"^(?<ts>.+?)\s*\|\s*Game:\s*(?<game>.+?)\s*\|\s*ItemDef:\s*(?<item>.+?)\s*$")]
+    public DashboardStateService(ItemDescriptionService itemDescriptionService)
+    {
+        _itemDescriptionService = itemDescriptionService;
+    }
+
+    [GeneratedRegex(@"^(?<ts>.+?)\s*\|\s*Game:\s*(?<game>.+?)\s*\|\s*ItemDef:\s*(?<item>[^|]+?)(?:\s*\|\s*Item:\s*(?<itemName>.+?))?\s*$")]
     private static partial Regex DropLineRegex();
 
     public void InitializeDropsForAccounts(IEnumerable<string> accountNames)
@@ -49,9 +56,21 @@ public sealed partial class DashboardStateService
 
     public (int AccountCount, int TotalCount) RecordNewDrop(string accountName, DropRecordDto drop)
     {
+        var enriched = _itemDescriptionService.Enrich(drop);
         var accountCount = _dropCounts.AddOrUpdate(accountName, 1, (_, current) => current + 1);
-        _lastDrops[accountName] = drop;
+        _lastDrops[accountName] = enriched;
         return (accountCount, GetTotalDropCount());
+    }
+
+    public void RefreshCachedLastDrops(IEnumerable<string> accountNames)
+    {
+        foreach (var name in accountNames)
+        {
+            if (_lastDrops.TryGetValue(name, out var existing) && existing != null)
+            {
+                _lastDrops[name] = _itemDescriptionService.Enrich(existing);
+            }
+        }
     }
 
     public int GetTotalDropCount() => _dropCounts.Values.Sum();
@@ -126,22 +145,28 @@ public sealed partial class DashboardStateService
             Accounts: dtos);
     }
 
-    public static DropRecordDto ParseDropLine(string line)
+    public DropRecordDto ParseDropLine(string line)
     {
         var match = DropLineRegex().Match(line);
         if (match.Success)
         {
-            return new DropRecordDto(
+            var game = match.Groups["game"].Value.Trim();
+            var itemDef = match.Groups["item"].Value.Trim();
+            var itemName = match.Groups["itemName"].Success ? match.Groups["itemName"].Value.Trim() : null;
+            var dto = new DropRecordDto(
                 Timestamp: match.Groups["ts"].Value.Trim(),
-                Game: match.Groups["game"].Value.Trim(),
-                ItemDef: match.Groups["item"].Value.Trim(),
-                RawLine: line);
+                Game: game,
+                ItemDef: itemDef,
+                RawLine: line,
+                AppId: ItemDescriptionService.ExtractAppId(game),
+                ItemName: string.IsNullOrWhiteSpace(itemName) ? null : itemName);
+            return _itemDescriptionService.Enrich(dto);
         }
 
         return new DropRecordDto(string.Empty, string.Empty, string.Empty, line);
     }
 
-    private static List<DropRecordDto> ReadDropsFromDisk(string accountName)
+    private List<DropRecordDto> ReadDropsFromDisk(string accountName)
     {
         var filePath = Path.Combine(AccountRunConfigPath, $"{accountName}.drop");
         if (!File.Exists(filePath))

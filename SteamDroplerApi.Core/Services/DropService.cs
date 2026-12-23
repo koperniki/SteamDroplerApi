@@ -13,12 +13,20 @@ public class DropService
 
     private readonly ILogger<DropService> _logger;
     private readonly SteamDescriptionService _descriptionService;
+    private readonly ItemDescriptionService _itemDescriptionService;
+    private readonly ItemInventorySyncService _itemInventorySyncService;
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _fileLocks = new(StringComparer.OrdinalIgnoreCase);
 
-    public DropService(ILogger<DropService> logger, SteamDescriptionService descriptionService)
+    public DropService(
+        ILogger<DropService> logger,
+        SteamDescriptionService descriptionService,
+        ItemDescriptionService itemDescriptionService,
+        ItemInventorySyncService itemInventorySyncService)
     {
         _logger = logger;
         _descriptionService = descriptionService;
+        _itemDescriptionService = itemDescriptionService;
+        _itemInventorySyncService = itemInventorySyncService;
     }
 
     public async Task<List<DropRecordDto>> StoreDropResult(Account account, string dropResult)
@@ -35,15 +43,46 @@ public class DropService
                 foreach (var item in items)
                 {
                     var gameLabel = FormatGame(item.AppId);
-                    _logger.LogInformation("Account {account}: item dropped! Game: {game}, ItemDef: {itemDefId}",
-                        account.Name, gameLabel, item.ItemDefId);
+                    var appId = item.AppId > 0 ? (uint?)item.AppId : null;
+                    var itemDefId = item.ItemDefId?.Trim() ?? string.Empty;
 
-                    var rawLine = $"{timestamp} | Game: {gameLabel} | ItemDef: {item.ItemDefId}";
+                    SteamItemDescription? cachedItem = null;
+                    if (appId.HasValue)
+                    {
+                        _itemDescriptionService.TryGet(appId.Value, itemDefId, out cachedItem);
+                    }
+
+                    if (cachedItem != null)
+                    {
+                        _logger.LogInformation(
+                            "Account {account}: item dropped! Game: {game}, Item: \"{itemName}\" (ItemDef: {itemDefId}, Rarity: {rarity})",
+                            account.Name, gameLabel, cachedItem.Name, itemDefId, cachedItem.Rarity ?? cachedItem.RarityTier);
+                    }
+                    else
+                    {
+                        _logger.LogInformation("Account {account}: item dropped! Game: {game}, ItemDef: {itemDefId}",
+                            account.Name, gameLabel, itemDefId);
+                    }
+
+                    var rawLine = cachedItem != null
+                        ? $"{timestamp} | Game: {gameLabel} | ItemDef: {itemDefId} | Item: {cachedItem.Name}"
+                        : $"{timestamp} | Game: {gameLabel} | ItemDef: {itemDefId}";
+
                     lines.Add(rawLine);
-                    records.Add(new DropRecordDto(timestamp, gameLabel, item.ItemDefId ?? string.Empty, rawLine));
+
+                    var record = _itemDescriptionService.Enrich(new DropRecordDto(
+                        Timestamp: timestamp,
+                        Game: gameLabel,
+                        ItemDef: itemDefId,
+                        RawLine: rawLine,
+                        AppId: appId,
+                        ItemName: cachedItem?.Name));
+
+                    records.Add(record);
                 }
 
                 await AppendDropLinesAsync(account.Name, lines).ConfigureAwait(false);
+                _itemInventorySyncService.EnqueueAfterDrop(account, items);
             }
         }
         catch (Exception ex)

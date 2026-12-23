@@ -3,6 +3,26 @@ export interface DropRecord {
   game: string;
   itemDef: string;
   rawLine: string;
+  appId?: number | null;
+  itemName?: string | null;
+  rarity?: string | null;
+  rarityTier?: string | null;
+  rarityColor?: string | null;
+  iconUrl?: string | null;
+}
+
+export interface SteamItemDescription {
+  appId: number;
+  itemDefId: string;
+  name: string;
+  marketHashName?: string | null;
+  type?: string | null;
+  rarity?: string | null;
+  rarityTier: string;
+  color?: string | null;
+  backgroundColor?: string | null;
+  iconUrl?: string | null;
+  updatedAtUtc: string;
 }
 
 export interface AccountDashboard {

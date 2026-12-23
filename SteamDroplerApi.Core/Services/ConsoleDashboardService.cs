@@ -367,7 +367,7 @@ public sealed class ConsoleDashboardService
         WriteCell(" | ", ConsoleColor.DarkGray);
         WriteCell(statusText, GetStatusColor(acc.Status));
         WriteCell(" | ", ConsoleColor.DarkGray);
-        WriteCell(dropText, acc.LastDrop != null ? ConsoleColor.Gray : ConsoleColor.DarkGray);
+        WriteCell(dropText, acc.LastDrop != null ? GetRarityColor(acc.LastDrop.RarityTier) : ConsoleColor.DarkGray);
         WriteCell(" | ", ConsoleColor.DarkGray);
         WriteCell(errorText, !string.IsNullOrEmpty(acc.Error) ? ConsoleColor.Yellow : ConsoleColor.DarkGray);
 
@@ -440,6 +440,18 @@ public sealed class ConsoleDashboardService
         _ => ConsoleColor.Cyan
     };
 
+    private static ConsoleColor GetRarityColor(string? tier) => tier?.ToLowerInvariant() switch
+    {
+        "common" => ConsoleColor.Gray,
+        "uncommon" => ConsoleColor.DarkCyan,
+        "rare" => ConsoleColor.Blue,
+        "mythical" => ConsoleColor.DarkMagenta,
+        "legendary" => ConsoleColor.Magenta,
+        "ancient" => ConsoleColor.Red,
+        "immortal" => ConsoleColor.Yellow,
+        _ => ConsoleColor.Gray
+    };
+
     private static string FormatLastDrop(DropRecordDto? drop)
     {
         if (drop == null)
@@ -447,9 +459,10 @@ public sealed class ConsoleDashboardService
             return "-";
         }
 
-        if (!string.IsNullOrEmpty(drop.Timestamp) || !string.IsNullOrEmpty(drop.Game) || !string.IsNullOrEmpty(drop.ItemDef))
+        var itemLabel = !string.IsNullOrWhiteSpace(drop.ItemName) ? drop.ItemName : drop.ItemDef;
+        if (!string.IsNullOrEmpty(drop.Timestamp) || !string.IsNullOrEmpty(drop.Game) || !string.IsNullOrEmpty(itemLabel))
         {
-            return $"{drop.Timestamp} - {drop.Game} - {drop.ItemDef}";
+            return $"{drop.Timestamp} - {drop.Game} - {itemLabel}";
         }
 
         return drop.RawLine;

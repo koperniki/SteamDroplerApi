@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Microsoft.AspNetCore.SignalR;
 using Serilog;
 using Serilog.Core;
 using Serilog.Events;
@@ -27,6 +28,8 @@ builder.Services.AddSingleton<AppSystemService>();
 builder.Services.AddSingleton<WorkerService>();
 builder.Services.AddSingleton<DropService>();
 builder.Services.AddSingleton<SteamDescriptionService>();
+builder.Services.AddSingleton<ItemDescriptionService>();
+builder.Services.AddSingleton<ItemInventorySyncService>();
 builder.Services.AddSingleton<DashboardStateService>();
 builder.Services.AddSingleton(consoleLoggingControl);
 builder.Services.AddSingleton<ConsoleDashboardService>();
@@ -55,6 +58,16 @@ app.MapControllers();
 app.MapHub<WorkerHub>("/worker");
 app.MapHub<UiHub>("/ui-hub");
 app.MapFallbackToFile("index.html");
+
+var itemSyncService = app.Services.GetRequiredService<ItemInventorySyncService>();
+var dashboardState = app.Services.GetRequiredService<DashboardStateService>();
+var accountConfigs = app.Services.GetRequiredService<AccountConfigService>();
+var uiHubContext = app.Services.GetRequiredService<IHubContext<UiHub, IUiHubClient>>();
+itemSyncService.MappingsUpdated += async items =>
+{
+    dashboardState.RefreshCachedLastDrops(accountConfigs.Accounts.Select(a => a.Name));
+    await uiHubContext.Clients.All.ItemMappingsUpdated(items.ToList());
+};
 
 try
 {

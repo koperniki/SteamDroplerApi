@@ -27,6 +27,7 @@ public class AccountController : ControllerBase
     private readonly AccountConfigService _accountConfigService;
     private readonly MainConfigService _mainConfigService;
     private readonly SteamDescriptionService _descriptionService;
+    private readonly ItemDescriptionService _itemDescriptionService;
     private readonly DashboardStateService _dashboardStateService;
     private readonly WorkerService _workerService;
     private readonly IHubContext<WorkerHub, IWorkerHub> _workerHub;
@@ -37,6 +38,7 @@ public class AccountController : ControllerBase
         AccountConfigService accountConfigService,
         MainConfigService mainConfigService,
         SteamDescriptionService descriptionService,
+        ItemDescriptionService itemDescriptionService,
         DashboardStateService dashboardStateService,
         WorkerService workerService,
         IHubContext<WorkerHub, IWorkerHub> workerHub,
@@ -46,6 +48,7 @@ public class AccountController : ControllerBase
         _accountConfigService = accountConfigService;
         _mainConfigService = mainConfigService;
         _descriptionService = descriptionService;
+        _itemDescriptionService = itemDescriptionService;
         _dashboardStateService = dashboardStateService;
         _workerService = workerService;
         _workerHub = workerHub;
@@ -116,6 +119,12 @@ public class AccountController : ControllerBase
     public ActionResult<DashboardSummaryDto> GetDashboard()
     {
         return Ok(_dashboardStateService.BuildSummary(_accountConfigService.Accounts));
+    }
+
+    [HttpGet("itemDescriptions")]
+    public ActionResult<List<SteamItemDescription>> GetItemDescriptions()
+    {
+        return Ok(_itemDescriptionService.GetAllSnapshot());
     }
 
     [HttpGet("{accountId}")]

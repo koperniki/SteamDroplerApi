@@ -14,6 +14,7 @@
 В процессе работы приложение автоматически создаёт и обновляет:
 
 * `Configs/SteamDescription.json` — автоматический кэш названий игр из Steam Store.
+* `Configs/ItemDescriptions.json` — общий кэш маппинга `(AppId, ItemDefId)` → название предмета, редкость, цвет и иконка (пополняется автоматически через Steam Web API инвентаря).
 * `Configs/Accounts/Run/<accountName>.json` — рабочие данные аккаунта (токены сессии, список проверенных игр, время последних ошибок).
 * `Configs/Accounts/Run/<accountName>.drop` — журнал выпавших предметов по аккаунту (время, игра, `ItemDef`).
 * `logs/` — файлы логов (общий лог API и отдельные логи по аккаунтам, если включён `LogWorker`).
@@ -36,6 +37,10 @@
   "CheckItemDropCooldown": 30,
   "DropOnceAndStop": false,
   "ConsoleDashboard": false,
+  "EnableInventorySync": false,
+  "InventorySyncCooldownMinutes": 5,
+  "ItemLanguage": "english",
+  "SteamWebApiKey": null,
   "LogWorker": false,
   "MapFileFolderAbsolutePath": "G:\\backup\\sda\\maFiles",
   "DropConfig": [
@@ -62,6 +67,10 @@
 * **CheckItemDropCooldown** *(минуты, по умолчанию `30`)* — период ожидания до следующего цикла проверки дропа по игре (может переопределяться индивидуально для каждой игры внутри `DropConfig`).
 * **DropOnceAndStop** *(необязательный, `true`/`false`, по умолчанию `false`)* — режим однократного выбивания дропа без идлинга. Подробности ниже в разделе логики.
 * **ConsoleDashboard** *(необязательный, `true`/`false`, по умолчанию `false`)* — переводит консоль в табличный режим (аналог веб-таблицы: шапка со сводкой сверху, цветные статусы, пролистывание `PgUp`/`PgDn`, `Home`/`End`, сортировка `S`/`R`, панель подсказок снизу). Обычные логи при этом продолжают писаться в `logs/log.txt`.
+* **EnableInventorySync** *(необязательный, `true`/`false`, по умолчанию `false`)* — включает автоматическое получение названий, редкости и иконок выпавших `ItemDef` через Steam Web API инвентаря (с сохранением в общий кэш `Configs/ItemDescriptions.json`). По умолчанию выключено.
+* **InventorySyncCooldownMinutes** *(необязательный, минуты, по умолчанию `5`)* — минимальный интервал между запросами инвентаря Steam Web API для одного аккаунта при включённом `EnableInventorySync`.
+* **ItemLanguage** *(необязательный, по умолчанию `"english"`)* — язык названий и тегов редкости предметов при запросе инвентаря Steam (`english`, `russian` и др.).
+* **SteamWebApiKey** *(необязательный)* — Steam Web API Key (не требуется в обычной работе, так как используется `AccessToken` аккаунта; служит дополнительным fallback).
 * **LogWorker** *(`true`/`false`, по умолчанию `false`)* — включает запись отдельного лог-файла `logs/<accountName>.log.txt` для каждого аккаунта.
 * **MapFileFolderAbsolutePath** *(необязательный, путь к папке)* — абсолютный путь к папке с незашифрованными `.maFile` (например, из Steam Desktop Authenticator). Используется для аккаунтов с `"AuthType": "MaFile"`.
 * **DropConfig** — список игр и генераторов дропа, с которыми работает программа:
@@ -256,11 +265,15 @@
 </details>
 
 <details>
-<summary>Хранение истории выпавшего дропа (.drop)</summary>
+<summary>Хранение истории выпавшего дропа (.drop) и маппинг ItemDef → предмет</summary>
 
 * При каждом успешном выпадении предмета информация передаётся с воркера на основной сервис и дописывается в файл `Configs/Accounts/Run/<accountName>.drop`.
-* На каждый выпавший предмет добавляется строка с датой и временем, идентификатором игры (вместе с названием из `SteamDescription.json`, если оно известно) и `ItemDef` предмета.
+* На каждый выпавший предмет добавляется строка с датой и временем, идентификатором игры (вместе с названием из `SteamDescription.json`), `ItemDef` и названием предмета (если оно уже известно в общем кэше).
 * Файл ведётся в режиме дозаписи, поэтому история дропа сохраняется между перезапусками программы.
+* **Автоматическое распознавание `ItemDef` и редкости (выключено по умолчанию, включается флагом `"EnableInventorySync": true`):**
+  * Если выпавший `ItemDef` ещё отсутствует в общем кэше `Configs/ItemDescriptions.json`, он ставится в очередь на определение через Steam Web API инвентаря (`IEconService/GetInventoryItemsWithDescriptions/v1` по `AccessToken` аккаунта с fallback на Steam Community Inventory).
+  * Для каждого аккаунта действует ограничение частоты — не чаще 1 раза в `InventorySyncCooldownMinutes` (по умолчанию **5 минут**); неизвестные предметы за это окно копятся и запрашиваются батчем.
+  * Полученный маппинг (название, редкость, цвет, иконка) сохраняется в общий `Configs/ItemDescriptions.json` для всех ботов, мгновенно обновляет Web UI через SignalR с CSS-подсветкой редкости (`common`, `uncommon`, `rare`, `mythical`, `legendary`, `ancient`, `immortal`) и со временем автоматически обогащает старые записи `.drop` с теми же `ItemDef`.
 
 </details>
 
@@ -277,6 +290,7 @@
 * `GET /api/Account` — список всех загруженных аккаунтов с их текущим состоянием.
 * `POST /api/Account` — создать нового бота (`Name`, `Password`, `AuthType`, `SharedSecret`, `IdleEnable`) и сохранить `Configs/Accounts/<Name>.json`.
 * `GET /api/Account/dashboard` — сводка и табличные данные для дашборда (статусы, последний дроп, ошибки).
+* `GET /api/Account/itemDescriptions` — текущий общий кэш маппингов `ItemDef` → название и редкость предмета.
 * `GET /api/Account/{accountId}` — состояние конкретного аккаунта по логину.
 * `GET /api/Account/{accountName}/drops` — история выпавшего дропа аккаунта из `.drop`.
 * `GET /api/Account/{accountName}/logs` — последние логи воркера аккаунта.

@@ -4,7 +4,13 @@ public sealed record DropRecordDto(
     string Timestamp,
     string Game,
     string ItemDef,
-    string RawLine);
+    string RawLine,
+    uint? AppId = null,
+    string? ItemName = null,
+    string? Rarity = null,
+    string? RarityTier = null,
+    string? RarityColor = null,
+    string? IconUrl = null);
 
 public sealed record AccountDashboardDto(
     string Name,

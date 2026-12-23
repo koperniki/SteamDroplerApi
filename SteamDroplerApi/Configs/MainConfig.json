@@ -6,6 +6,10 @@
   "CheckItemDropCooldown": 30, //min,
   "DropOnceAndStop": false,
   "ConsoleDashboard": false,
+  "EnableInventorySync": false,
+  "InventorySyncCooldownMinutes": 5,
+  "ItemLanguage": "english",
+  "SteamWebApiKey": null,
   "LogWorker": false,
   "MapFileFolderAbsolutePath": null,
   "DropConfig" : [{

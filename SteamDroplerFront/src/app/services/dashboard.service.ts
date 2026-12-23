@@ -8,7 +8,8 @@ import {
   DashboardSummary,
   DropConfigItem,
   DropConfigResponse,
-  DropRecord
+  DropRecord,
+  SteamItemDescription
 } from '../models/dashboard.models';
 
 export type ConnectionState = 'connected' | 'reconnecting' | 'disconnected';
@@ -231,6 +232,13 @@ export class DashboardService {
       }
     );
 
+    connection.on('ItemMappingsUpdated', (items: SteamItemDescription[]) => {
+      if (!items || items.length === 0) {
+        return;
+      }
+      this.applyItemMappings(items);
+    });
+
     connection.on('WorkerLog', (accountName: string, line: string) => {
       this.logsByAccount.update((map) => {
         const current = map[accountName] ?? [];
@@ -275,6 +283,52 @@ export class DashboardService {
     } catch {
       this.connectionState.set('disconnected');
     }
+  }
+
+  private applyItemMappings(items: SteamItemDescription[]): void {
+    const lookup = new Map<string, SteamItemDescription>();
+    for (const item of items) {
+      lookup.set(`${item.appId}:${item.itemDefId.trim().toLowerCase()}`, item);
+    }
+
+    const enrichDrop = (drop: DropRecord): DropRecord => {
+      const appId = drop.appId ?? this.extractAppId(drop.game);
+      if (!appId || !drop.itemDef) {
+        return drop;
+      }
+      const matched = lookup.get(`${appId}:${drop.itemDef.trim().toLowerCase()}`);
+      if (!matched) {
+        return drop;
+      }
+      return {
+        ...drop,
+        appId,
+        itemName: matched.name,
+        rarity: matched.rarity ?? null,
+        rarityTier: matched.rarityTier,
+        rarityColor: matched.color ?? null,
+        iconUrl: matched.iconUrl ?? null
+      };
+    };
+
+    this.accounts.update((list) =>
+      list.map((acc) =>
+        acc.lastDrop ? { ...acc, lastDrop: enrichDrop(acc.lastDrop) } : acc
+      )
+    );
+
+    this.dropsByAccount.update((map) => {
+      const next: Record<string, DropRecord[]> = {};
+      for (const [accName, drops] of Object.entries(map)) {
+        next[accName] = drops.map(enrichDrop);
+      }
+      return next;
+    });
+  }
+
+  private extractAppId(game: string): number | null {
+    const match = /^(\d+)\b/.exec((game ?? '').trim());
+    return match ? Number(match[1]) : null;
   }
 
   private upsertAccount(updated: AccountDashboard): void {

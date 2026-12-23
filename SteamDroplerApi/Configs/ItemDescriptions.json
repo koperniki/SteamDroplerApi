@@ -1,0 +1,19 @@
+﻿{
+  "Apps": {
+    "232090": {
+      "3154": {
+        "AppId": 232090,
+        "ItemDefId": "3154",
+        "Name": "Doctor's Mask | White",
+        "MarketHashName": "Doctor's Mask | White",
+        "Type": "uncommon player accessory",
+        "Rarity": "Uncommon",
+        "RarityTier": "uncommon",
+        "Color": "#6496E1",
+        "BackgroundColor": "#000000",
+        "IconUrl": "https://community.fastly.steamstatic.com/economy/image/V1JBTqo2qHS1ZxX__8UE0ox-mwN1scp_he5lrFKprt_tomIAT1eUDnKRc-ZFXNgolyjQmPbBPLD0yofUY-r80PskIwB7IQ",
+        "UpdatedAtUtc": "2026-12-23T05:33:47.0569829Z"
+      }
+    }
+  }
+}

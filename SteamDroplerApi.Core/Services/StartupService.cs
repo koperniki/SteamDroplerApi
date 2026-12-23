@@ -8,6 +8,8 @@ public class StartupService : IHostedService
     private readonly MainConfigService _mainConfigService;
     private readonly AccountConfigService _accountConfigService;
     private readonly SteamDescriptionService _descriptionService;
+    private readonly ItemDescriptionService _itemDescriptionService;
+    private readonly ItemInventorySyncService _itemInventorySyncService;
     private readonly GoogleSheetsService _googleSheetsService;
     private readonly WorkerService _workerService;
     private readonly DashboardStateService _dashboardStateService;
@@ -15,6 +17,7 @@ public class StartupService : IHostedService
 
     public StartupService(ILogger<StartupService> logger, MainConfigService mainConfigService,
         AccountConfigService accountConfigService, SteamDescriptionService descriptionService,
+        ItemDescriptionService itemDescriptionService, ItemInventorySyncService itemInventorySyncService,
         GoogleSheetsService googleSheetsService, WorkerService workerService,
         DashboardStateService dashboardStateService, ConsoleDashboardService consoleDashboardService)
     {
@@ -22,6 +25,8 @@ public class StartupService : IHostedService
         _mainConfigService = mainConfigService;
         _accountConfigService = accountConfigService;
         _descriptionService = descriptionService;
+        _itemDescriptionService = itemDescriptionService;
+        _itemInventorySyncService = itemInventorySyncService;
         _googleSheetsService = googleSheetsService;
         _workerService = workerService;
         _dashboardStateService = dashboardStateService;
@@ -36,16 +41,19 @@ public class StartupService : IHostedService
         
         await _mainConfigService.ReadMainConfig();
         await _accountConfigService.ReadAccounts();
+        await _itemDescriptionService.StartAsync();
         _dashboardStateService.InitializeDropsForAccounts(_accountConfigService.Accounts.Select(a => a.Name));
         await _descriptionService.StartAsync();
         //await _googleSheetsService.StartAsync();
         await _workerService.StartAsync();
+        await _itemInventorySyncService.StartAsync();
         await _consoleDashboardService.StartAsync();
     }
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
         await _consoleDashboardService.StopAsync();
+        await _itemInventorySyncService.StopAsync();
         await _workerService.StopAsync();
     }
 }

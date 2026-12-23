@@ -324,15 +324,149 @@ button:disabled {
   color: #27272a;
 }
 
+.drop-empty {
+  color: #a1a1aa;
+}
+
+.drop-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.drop-meta {
+  color: #71717a;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 1;
+}
+
+.item-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 2px 8px;
+  border-radius: 5px;
+  border: 1px solid #e4e4e7;
+  border-left: 3px solid var(--rarity-color, #a1a1aa);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+  flex-shrink: 0;
+}
+
+.drop-cell .item-pill {
+  flex-shrink: 1;
+  max-width: 68%;
+}
+
+.item-pill-lg {
+  padding: 3px 9px;
+  font-size: 13px;
+}
+
+.item-pill-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.item-icon {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.item-icon-lg {
+  width: 20px;
+  height: 20px;
+}
+
+.rarity-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid #e4e4e7;
+  border-left: 3px solid var(--rarity-color, #a1a1aa);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.rarity-unknown {
+  color: #52525b;
+  background: #f4f4f5;
+  border-color: #e4e4e7;
+  border-left-color: var(--rarity-color, #a1a1aa);
+}
+
+.rarity-common {
+  color: #475569;
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  border-left-color: var(--rarity-color, #94a3b8);
+}
+
+.rarity-uncommon {
+  color: #0369a1;
+  background: #e0f2fe;
+  border-color: #bae6fd;
+  border-left-color: var(--rarity-color, #0284c7);
+}
+
+.rarity-rare {
+  color: #1d4ed8;
+  background: #dbeafe;
+  border-color: #93c5fd;
+  border-left-color: var(--rarity-color, #2563eb);
+}
+
+.rarity-mythical {
+  color: #6d28d9;
+  background: #ede9fe;
+  border-color: #c4b5fd;
+  border-left-color: var(--rarity-color, #7c3aed);
+}
+
+.rarity-legendary {
+  color: #a21caf;
+  background: #fae8ff;
+  border-color: #f0abfc;
+  border-left-color: var(--rarity-color, #c026d3);
+}
+
+.rarity-ancient {
+  color: #b91c1c;
+  background: #fee2e2;
+  border-color: #fca5a5;
+  border-left-color: var(--rarity-color, #dc2626);
+}
+
+.rarity-immortal {
+  color: #92400e;
+  background: #fef3c7;
+  border-color: #fcd34d;
+  border-left-color: var(--rarity-color, #d97706);
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.22);
+}
+
 .drop-count {
   display: inline-block;
-  margin-left: 8px;
+  margin-left: auto;
   padding: 0 6px;
   border-radius: 999px;
   font-size: 11px;
   font-weight: 600;
   color: #52525b;
   background: #f4f4f5;
+  flex-shrink: 0;
 }
 
 .error-text {

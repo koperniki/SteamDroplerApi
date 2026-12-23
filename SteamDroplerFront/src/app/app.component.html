@@ -118,9 +118,28 @@
               </span>
             </td>
             <td class="col-drop">
-              <span class="drop-text">{{ formatLastDrop(acc.lastDrop) }}</span>
-              @if (acc.dropCount > 0) {
-                <span class="drop-count" title="Всего дропов у аккаунта">{{ acc.dropCount }}</span>
+              @if (acc.lastDrop; as lastDrop) {
+                <div class="drop-cell">
+                  @if (dropMetaPrefix(lastDrop)) {
+                    <span class="drop-meta" [title]="dropMetaPrefix(lastDrop)">{{ dropMetaPrefix(lastDrop) }}</span>
+                  }
+                  <span
+                    class="item-pill"
+                    [ngClass]="rarityClass(lastDrop)"
+                    [ngStyle]="rarityStyle(lastDrop)"
+                    [title]="dropItemTitle(lastDrop)"
+                  >
+                    @if (lastDrop.iconUrl) {
+                      <img class="item-icon" [src]="lastDrop.iconUrl" alt="" loading="lazy" (error)="onIconError($event)" />
+                    }
+                    <span class="item-pill-text">{{ dropItemLabel(lastDrop) }}</span>
+                  </span>
+                  @if (acc.dropCount > 0) {
+                    <span class="drop-count" title="Всего дропов у аккаунта">{{ acc.dropCount }}</span>
+                  }
+                </div>
+              } @else {
+                <span class="drop-empty">—</span>
               }
             </td>
             <td class="col-error" [title]="acc.error || ''">
@@ -173,6 +192,8 @@
                               <tr>
                                 <th>Время</th>
                                 <th>Игра</th>
+                                <th>Предмет</th>
+                                <th>Редкость</th>
                                 <th>ItemDef</th>
                               </tr>
                             </thead>
@@ -181,6 +202,32 @@
                                 <tr>
                                   <td class="mono">{{ item.timestamp || '—' }}</td>
                                   <td>{{ item.game || item.rawLine }}</td>
+                                  <td>
+                                    <span
+                                      class="item-pill item-pill-lg"
+                                      [ngClass]="rarityClass(item)"
+                                      [ngStyle]="rarityStyle(item)"
+                                      [title]="dropItemTitle(item)"
+                                    >
+                                      @if (item.iconUrl) {
+                                        <img class="item-icon item-icon-lg" [src]="item.iconUrl" alt="" loading="lazy" (error)="onIconError($event)" />
+                                      }
+                                      <span class="item-pill-text">{{ dropItemLabel(item) }}</span>
+                                    </span>
+                                  </td>
+                                  <td>
+                                    @if (item.rarity) {
+                                      <span
+                                        class="rarity-tag"
+                                        [ngClass]="rarityClass(item)"
+                                        [ngStyle]="rarityStyle(item)"
+                                      >
+                                        {{ item.rarity }}
+                                      </span>
+                                    } @else {
+                                      <span class="drop-empty">—</span>
+                                    }
+                                  </td>
                                   <td class="mono">{{ item.itemDef || '—' }}</td>
                                 </tr>
                               }

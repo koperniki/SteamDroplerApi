@@ -12,5 +12,9 @@ public class MainConfig
     public int CheckItemDropCooldown { get; set; } = 30;
     public bool DropOnceAndStop { get; set; } = false;
     public bool ConsoleDashboard { get; set; } = false;
+    public bool EnableInventorySync { get; set; } = false;
+    public int InventorySyncCooldownMinutes { get; set; } = 5;
+    public string ItemLanguage { get; set; } = "english";
+    public string? SteamWebApiKey { get; set; }
     public string? MapFileFolderAbsolutePath { get; set; }
 }
