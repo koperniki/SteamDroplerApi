@@ -38,13 +38,23 @@ public class SteamDescriptionService
         }
         else
         {
-            _logger.LogError("MainConfig.json file doesnt exist. Exit app");
+            _logger.LogInformation("SteamDescription.json not found, creating a new game descriptions cache.");
             SteamDescriptions = new SteamDescriptions();
         }
 
         await UpdateAppsDescription();
     }
 
+
+    public async Task RefreshMissingDescriptionsAsync()
+    {
+        if (SteamDescriptions == null || _mainConfigService.MainConfig == null)
+        {
+            return;
+        }
+
+        await UpdateAppsDescription();
+    }
 
     private async Task UpdateAppsDescription()
     {

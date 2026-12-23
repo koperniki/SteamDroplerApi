@@ -11,33 +11,64 @@ public class PlayHandler
     private readonly SteamClient _client;
     private readonly MainConfig _mainConfig;
     private readonly HashSet<uint> _skipGames;
+    private readonly SemaphoreSlim _sendGate;
 
-    public PlayHandler(AccountTracker accountTracker, SteamClient client, MainConfig mainConfig, HashSet<uint> skipGames)
+    public PlayHandler(AccountTracker accountTracker, SteamClient client, MainConfig mainConfig,
+        HashSet<uint> skipGames, SemaphoreSlim sendGate)
     {
         _accountTracker = accountTracker;
         _client = client;
         _mainConfig = mainConfig;
         _skipGames = skipGames;
+        _sendGate = sendGate;
     }
     
     public async Task PlayTask(CancellationToken token)
     {
-        var appIds = _mainConfig.DropConfig.Select(t => t.GameId).Distinct().ToList();
-        Log.Logger.Information("Possible games [{games}]", appIds);
-        var queueList = new Queue<uint>(appIds);
+        var queueList = new Queue<uint>(_mainConfig.DropConfig.Select(t => t.GameId).Distinct());
+        Log.Logger.Information("Possible games [{games}]", queueList);
         await _accountTracker.Plays();
         while (!token.IsCancellationRequested)
         {
-            await PlayGames(queueList.ToList());
-            var lastItem = queueList.Dequeue();
-            queueList.Enqueue(lastItem);
+            SyncQueueWithConfig(queueList);
+            if (queueList.Count > 0)
+            {
+                await PlayGamesAsync(queueList.ToList(), token);
+                var lastItem = queueList.Dequeue();
+                queueList.Enqueue(lastItem);
+            }
 
             await Task.Delay(1000 * 60 * 2, token);
         }
     }
-    
-    private Task PlayGames(List<uint> gamesIds)
+
+    private void SyncQueueWithConfig(Queue<uint> queue)
     {
+        var configured = _mainConfig.DropConfig.Select(t => t.GameId).Distinct().ToHashSet();
+        var current = queue.ToList();
+        queue.Clear();
+
+        foreach (var id in current)
+        {
+            if (configured.Remove(id))
+            {
+                queue.Enqueue(id);
+            }
+        }
+
+        foreach (var added in configured)
+        {
+            queue.Enqueue(added);
+        }
+    }
+    
+    private async Task PlayGamesAsync(List<uint> gamesIds, CancellationToken token)
+    {
+        if (!_client.IsConnected)
+        {
+            return;
+        }
+
         var games = new ClientMsgProtobuf<CMsgClientGamesPlayed>(EMsg.ClientGamesPlayed);
         foreach (var gameId in gamesIds)
         {
@@ -52,9 +83,19 @@ public class PlayHandler
             });
         }
 
-        _client.Send(games);
-        Log.Logger.Information("Sent CMsgClientGamesPlayed");
-        return Task.CompletedTask;
+        await _sendGate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            if (_client.IsConnected)
+            {
+                _client.Send(games);
+                Log.Logger.Information("Sent CMsgClientGamesPlayed");
+            }
+        }
+        finally
+        {
+            _sendGate.Release();
+        }
     }
     
     public void StopGame()

@@ -19,6 +19,7 @@ namespace SteamDroplerApi.Worker.Logic
         private readonly Account _steamAccount;
         private readonly TaskCompletionSource<EResult> _loginTcs;
         private readonly SemaphoreSlim _tokenRefreshLock = new(1, 1);
+        private readonly Action? _onSessionDisconnected;
 
         private CancellationToken _cancellationToken;
         private string? _refreshToken;
@@ -29,12 +30,14 @@ namespace SteamDroplerApi.Worker.Logic
         private bool _fullAuthAttempted;
         private bool _isLoggedIn;
         private bool _reconnectingForRetry;
+        private EResult? _lastLoggedOffResult;
 
-        public SteamLoginHandler(AccountTracker accountTracker, SteamClient client, CallbackManager manager)
+        public SteamLoginHandler(AccountTracker accountTracker, SteamClient client, CallbackManager manager, Action? onSessionDisconnected = null)
         {
             _steamAccount = accountTracker.Account;
             _accountTracker = accountTracker;
             _client = client;
+            _onSessionDisconnected = onSessionDisconnected;
             _sUser = _client.GetRequiredHandler<SteamUser>();
 
             _loginTcs = new TaskCompletionSource<EResult>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -49,6 +52,7 @@ namespace SteamDroplerApi.Worker.Logic
         {
             _cancellationToken = cancellationToken;
             cancellationToken.Register(() => _loginTcs.TrySetCanceled(cancellationToken));
+            _ = _accountTracker.ReportStatus(BotStatus.Connecting);
             _client.Connect();
             return _loginTcs.Task;
         }
@@ -105,6 +109,7 @@ namespace SteamDroplerApi.Worker.Logic
         {
             Log.Logger.Information("Connected to Steam ({endpoint})! Logging in '{name}'...",
                 _client.CurrentEndPoint, _steamAccount.Name);
+            await _accountTracker.ReportStatus(BotStatus.LoggingIn).ConfigureAwait(false);
 
             if (!string.IsNullOrEmpty(_steamAccount.RunConfig.Token) && !_fullAuthAttempted)
             {
@@ -128,7 +133,7 @@ namespace SteamDroplerApi.Worker.Logic
             IAuthenticator auth = _steamAccount.Config.AuthType switch
             {
                 AuthType.Console => new UserConsoleAuthenticator(),
-                AuthType.WithSecretKey => new TwoFactorAuth(_steamAccount.Config.SharedSecret ?? string.Empty),
+                AuthType.WithSecretKey or AuthType.MaFile => new TwoFactorAuth(_steamAccount.Config.SharedSecret ?? string.Empty),
                 AuthType.Device => new DeviceAuth(),
                 _ => new DeviceAuth()
             };
@@ -186,6 +191,7 @@ namespace SteamDroplerApi.Worker.Logic
                 AccessToken = refreshToken,
                 ShouldRememberPassword = true,
                 MachineName = AccountMachineInfoProvider.GetMachineName(_steamAccount.Name),
+                LoginID = AccountMachineInfoProvider.GetLoginId(_steamAccount.Name),
                 ClientOSType = EOSType.Windows10,
             });
         }
@@ -216,9 +222,19 @@ namespace SteamDroplerApi.Worker.Logic
                 }
             }
 
-            await _accountTracker.Disconnected().ConfigureAwait(false);
-            Log.Logger.Information("Disconnected from Steam (userInitiated: {userInitiated})", callback.UserInitiated);
+            var reason = _lastLoggedOffResult.HasValue
+                ? $"LoggedOff: {_lastLoggedOffResult.Value}"
+                : "Connection lost";
+
+            Log.Logger.Information("Disconnected from Steam (userInitiated: {userInitiated}, reason: {reason})",
+                callback.UserInitiated, reason);
             _loginTcs.TrySetResult(EResult.NoConnection);
+
+            if (!callback.UserInitiated)
+            {
+                _onSessionDisconnected?.Invoke();
+                await _accountTracker.Disconnected(reason).ConfigureAwait(false);
+            }
         }
 
         private async Task OnLoggedOn(SteamUser.LoggedOnCallback callback)
@@ -285,6 +301,7 @@ namespace SteamDroplerApi.Worker.Logic
 
         private void OnLoggedOff(SteamUser.LoggedOffCallback callback)
         {
+            _lastLoggedOffResult = callback.Result;
             Log.Logger.Warning("Logged off of Steam: {result}", callback.Result);
         }
     }

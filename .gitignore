@@ -32,3 +32,4 @@ _ReSharper*/
 packages/
 logs
 .idea
+SteamDroplerApi/wwwroot/

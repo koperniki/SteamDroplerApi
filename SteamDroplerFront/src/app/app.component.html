@@ -1,2 +1,571 @@
+<div class="page">
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand">
+        <span class="brand-title">SteamDropler</span>
+        <span
+          class="conn-pill"
+          [class.conn-ok]="dashboard.connectionState() === 'connected'"
+          [class.conn-warn]="dashboard.connectionState() === 'reconnecting'"
+          [class.conn-off]="dashboard.connectionState() === 'disconnected'"
+        >
+          <span class="conn-dot"></span>
+          @switch (dashboard.connectionState()) {
+            @case ('connected') { Live }
+            @case ('reconnecting') { Reconnecting }
+            @default { Offline }
+          }
+        </span>
+      </div>
 
-<router-outlet />
+      <div class="stats">
+        <div class="stat">
+          <span class="stat-label">Ботов</span>
+          <span class="stat-value">{{ dashboard.summary().totalBots }}</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">Idle</span>
+          <span class="stat-value val-green">{{ dashboard.summary().idleBots }}</span>
+        </div>
+        @if (dashboard.summary().inProgressBots > 0) {
+          <div class="stat">
+            <span class="stat-label">В процессе</span>
+            <span class="stat-value val-progress">{{ dashboard.summary().inProgressBots }}</span>
+          </div>
+        }
+        @if (dashboard.summary().completedBots > 0) {
+          <div class="stat">
+            <span class="stat-label">Завершено</span>
+            <span class="stat-value val-blue">{{ dashboard.summary().completedBots }}</span>
+          </div>
+        }
+        @if (dashboard.summary().errorBots > 0) {
+          <div class="stat">
+            <span class="stat-label">Ошибки</span>
+            <span class="stat-value val-yellow">{{ dashboard.summary().errorBots }}</span>
+          </div>
+        }
+        @if (dashboard.summary().disabledBots > 0) {
+          <div class="stat">
+            <span class="stat-label">Выкл</span>
+            <span class="stat-value val-gray">{{ dashboard.summary().disabledBots }}</span>
+          </div>
+        }
+        <div class="stat stat-drops">
+          <span class="stat-label">Всего дропа</span>
+          <span class="stat-value">{{ dashboard.summary().totalDrops }}</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <input
+        class="search-input"
+        type="text"
+        placeholder="Поиск (имя, SteamID, статус)..."
+        [ngModel]="searchQuery()"
+        (ngModelChange)="searchQuery.set($event)"
+      />
+      <button class="btn-primary" type="button" (click)="openAddBotModal()">
+        + Добавить бота
+      </button>
+      <button class="btn-ghost" type="button" (click)="dashboard.loadDashboard()" [disabled]="dashboard.loading()">
+        Обновить
+      </button>
+      <a class="btn-ghost" href="/swagger" target="_blank" rel="noopener">Swagger</a>
+    </div>
+  </header>
+
+  <main class="table-card">
+    <table class="bots-table">
+      <thead>
+        <tr>
+          <th class="col-expand"></th>
+          <th class="sortable col-steamid" (click)="toggleSort('steamId')">
+            SteamId <span class="sort-arrow">{{ sortIndicator('steamId') }}</span>
+          </th>
+          <th class="sortable col-name" (click)="toggleSort('name')">
+            BotName <span class="sort-arrow">{{ sortIndicator('name') }}</span>
+          </th>
+          <th class="sortable col-status" (click)="toggleSort('status')">
+            Status <span class="sort-arrow">{{ sortIndicator('status') }}</span>
+          </th>
+          <th class="sortable col-drop" (click)="toggleSort('lastDrop')">
+            LastDrop <span class="sort-arrow">{{ sortIndicator('lastDrop') }}</span>
+          </th>
+          <th class="sortable col-error" (click)="toggleSort('error')">
+            Error <span class="sort-arrow">{{ sortIndicator('error') }}</span>
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (acc of filteredAndSortedAccounts(); track acc.name) {
+          <tr
+            class="bot-row"
+            [class.row-expanded]="expandedAccount() === acc.name"
+            (click)="toggleExpand(acc.name)"
+          >
+            <td class="col-expand">
+              <span class="chevron">{{ expandedAccount() === acc.name ? '▾' : '▸' }}</span>
+            </td>
+            <td class="mono col-steamid">{{ acc.steamId || '—' }}</td>
+            <td class="col-name">
+              <span class="bot-name">{{ acc.name }}</span>
+            </td>
+            <td class="col-status">
+              <span class="badge" [ngClass]="statusClass(acc.status)">
+                {{ statusLabel(acc.status) }}
+              </span>
+            </td>
+            <td class="col-drop">
+              <span class="drop-text">{{ formatLastDrop(acc.lastDrop) }}</span>
+              @if (acc.dropCount > 0) {
+                <span class="drop-count" title="Всего дропов у аккаунта">{{ acc.dropCount }}</span>
+              }
+            </td>
+            <td class="col-error" [title]="acc.error || ''">
+              @if (acc.error) {
+                <span class="error-text">{{ acc.error }}</span>
+              }
+            </td>
+          </tr>
+
+          @if (expandedAccount() === acc.name) {
+            <tr class="detail-row">
+              <td colspan="6">
+                <div class="detail-panel" (click)="$event.stopPropagation()">
+                  <div class="tabs">
+                    <button
+                      type="button"
+                      class="tab-btn"
+                      [class.tab-active]="activeTab() === 'drops'"
+                      (click)="setTab('drops')"
+                    >
+                      Дроп ({{ getDrops(acc.name).length }})
+                    </button>
+                    <button
+                      type="button"
+                      class="tab-btn"
+                      [class.tab-active]="activeTab() === 'console'"
+                      (click)="setTab('console')"
+                    >
+                      Консоль worker ({{ getLogs(acc.name).length }})
+                    </button>
+                    <button
+                      type="button"
+                      class="tab-btn"
+                      [class.tab-active]="activeTab() === 'actions'"
+                      (click)="setTab('actions')"
+                    >
+                      Управление
+                    </button>
+                  </div>
+
+                  <div class="tab-body">
+                    @if (activeTab() === 'drops') {
+                      @let drops = getDrops(acc.name);
+                      @if (drops.length === 0) {
+                        <div class="empty-state">Записей в {{ acc.name }}.drop пока нет.</div>
+                      } @else {
+                        <div class="drops-list">
+                          <table class="inner-table">
+                            <thead>
+                              <tr>
+                                <th>Время</th>
+                                <th>Игра</th>
+                                <th>ItemDef</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              @for (item of drops; track $index) {
+                                <tr>
+                                  <td class="mono">{{ item.timestamp || '—' }}</td>
+                                  <td>{{ item.game || item.rawLine }}</td>
+                                  <td class="mono">{{ item.itemDef || '—' }}</td>
+                                </tr>
+                              }
+                            </tbody>
+                          </table>
+                        </div>
+                      }
+                    }
+
+                    @if (activeTab() === 'console') {
+                      @let logs = getLogs(acc.name);
+                      <div class="console-box">
+                        @if (logs.length === 0) {
+                          <div class="console-empty">Ожидание логов воркера...</div>
+                        } @else {
+                          @for (line of logs; track $index) {
+                            <div class="console-line" [ngClass]="logLineClass(line)">{{ line }}</div>
+                          }
+                        }
+                      </div>
+                    }
+
+                    @if (activeTab() === 'actions') {
+                      <div class="actions-grid">
+                        <div class="action-card">
+                          <div class="action-title">Состояние бота (IdleEnable)</div>
+                          <div class="action-hint">
+                            Сейчас:
+                            <strong>{{ acc.idleEnable ? 'Включён' : 'Выключен' }}</strong>.
+                            Изменение сохраняется в Configs/Accounts/{{ acc.name }}.json.
+                          </div>
+                          <div class="action-row">
+                            <button
+                              type="button"
+                              [class.btn-danger]="acc.idleEnable"
+                              [class.btn-success]="!acc.idleEnable"
+                              (click)="onToggleEnabled(acc)"
+                              [disabled]="actionBusy()"
+                            >
+                              {{ acc.idleEnable ? 'Выключить бота' : 'Включить бота' }}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div class="action-card">
+                          <div class="action-title">Добавить бесплатную игру (AppID)</div>
+                          <div class="action-hint">Можно указать один или несколько AppID через запятую.</div>
+                          <div class="action-row">
+                            <input
+                              class="field-input"
+                              type="text"
+                              placeholder="например: 232090, 252490"
+                              [ngModel]="appIdsInput()"
+                              (ngModelChange)="appIdsInput.set($event)"
+                              [disabled]="actionBusy()"
+                            />
+                            <button
+                              type="button"
+                              class="btn-primary"
+                              (click)="onAddApps(acc.name)"
+                              [disabled]="actionBusy()"
+                            >
+                              Добавить игру
+                            </button>
+                          </div>
+                        </div>
+
+                        <div class="action-card">
+                          <div class="action-title">Добавить пакет (PackageID)</div>
+                          <div class="action-hint">Добавляет free-пакет через веб-сессию Steam.</div>
+                          <div class="action-row">
+                            <input
+                              class="field-input"
+                              type="text"
+                              placeholder="например: 123456"
+                              [ngModel]="packageIdInput()"
+                              (ngModelChange)="packageIdInput.set($event)"
+                              [disabled]="actionBusy()"
+                            />
+                            <button
+                              type="button"
+                              class="btn-primary"
+                              (click)="onAddPackage(acc.name)"
+                              [disabled]="actionBusy()"
+                            >
+                              Добавить пакет
+                            </button>
+                          </div>
+                        </div>
+
+                        <div class="action-card action-danger">
+                          <div class="action-title">Очистить Run JSON и перезайти</div>
+                          <div class="action-hint">
+                            Удалит Accounts/Run/{{ acc.name }}.json (токены и кэш игр) и перезапустит воркер.
+                          </div>
+                          <div class="action-row">
+                            <button
+                              type="button"
+                              class="btn-danger"
+                              (click)="onResetAndRelogin(acc.name)"
+                              [disabled]="actionBusy()"
+                            >
+                              Очистить Run и перезайти
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      @if (actionMessage(); as msg) {
+                        <div class="action-feedback" [class.feedback-ok]="msg.type === 'ok'" [class.feedback-err]="msg.type === 'err'">
+                          {{ msg.text }}
+                        </div>
+                      }
+
+                      <div class="drop-config-card">
+                        <div class="drop-config-header">
+                          <div>
+                            <div class="action-title">Конфиг дропа (MainConfig.json)</div>
+                            <div class="action-hint">
+                              Общий список игр и генераторов дропа для всех ботов (интервал по умолчанию: {{ dropConfigDefaultCooldown() }} мин).
+                            </div>
+                          </div>
+                          <div class="drop-config-controls">
+                            <button
+                              type="button"
+                              class="btn-ghost"
+                              (click)="addDropConfigRow()"
+                              [disabled]="dropConfigLoading() || dropConfigSaving()"
+                            >
+                              + Добавить строку
+                            </button>
+                            <button
+                              type="button"
+                              class="btn-primary"
+                              (click)="saveDropConfig()"
+                              [disabled]="dropConfigLoading() || dropConfigSaving()"
+                            >
+                              {{ dropConfigSaving() ? 'Сохранение...' : 'Сохранить конфиг дропа' }}
+                            </button>
+                          </div>
+                        </div>
+
+                        @if (dropConfigLoading()) {
+                          <div class="empty-state">Загрузка конфига дропа...</div>
+                        } @else {
+                          <div class="drop-config-table-wrap">
+                            <table class="drop-config-table">
+                              <thead>
+                                <tr>
+                                  <th class="dc-game">GameId</th>
+                                  <th class="dc-name">Игра</th>
+                                  <th class="dc-items">DropItemIds (через запятую)</th>
+                                  <th class="dc-cd">Cooldown (мин)</th>
+                                  <th class="dc-del"></th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                @for (row of dropConfigRows(); track $index) {
+                                  <tr>
+                                    <td class="dc-game">
+                                      <input
+                                        class="field-input mono"
+                                        type="text"
+                                        placeholder="232090"
+                                        [ngModel]="row.gameId"
+                                        (ngModelChange)="updateDropConfigRow($index, 'gameId', $event)"
+                                        [disabled]="dropConfigSaving()"
+                                      />
+                                    </td>
+                                    <td class="dc-name">{{ getGameName(row.gameId) || '—' }}</td>
+                                    <td class="dc-items">
+                                      <input
+                                        class="field-input mono"
+                                        type="text"
+                                        placeholder="910000, 90000"
+                                        [ngModel]="row.dropItemIds"
+                                        (ngModelChange)="updateDropConfigRow($index, 'dropItemIds', $event)"
+                                        [disabled]="dropConfigSaving()"
+                                      />
+                                    </td>
+                                    <td class="dc-cd">
+                                      <input
+                                        class="field-input mono"
+                                        type="text"
+                                        [placeholder]="dropConfigDefaultCooldown().toString()"
+                                        [ngModel]="row.checkItemDropCooldown"
+                                        (ngModelChange)="updateDropConfigRow($index, 'checkItemDropCooldown', $event)"
+                                        [disabled]="dropConfigSaving()"
+                                      />
+                                    </td>
+                                    <td class="dc-del">
+                                      <button
+                                        type="button"
+                                        class="btn-icon-del"
+                                        title="Удалить строку"
+                                        (click)="removeDropConfigRow($index)"
+                                        [disabled]="dropConfigSaving()"
+                                      >
+                                        ×
+                                      </button>
+                                    </td>
+                                  </tr>
+                                } @empty {
+                                  <tr>
+                                    <td colspan="5" class="empty-state">Список игр пуст. Нажмите «+ Добавить строку».</td>
+                                  </tr>
+                                }
+                              </tbody>
+                            </table>
+                          </div>
+                        }
+
+                        @if (dropConfigMessage(); as dcMsg) {
+                          <div class="action-feedback" [class.feedback-ok]="dcMsg.type === 'ok'" [class.feedback-err]="dcMsg.type === 'err'">
+                            {{ dcMsg.text }}
+                          </div>
+                        }
+                      </div>
+                    }
+                  </div>
+                </div>
+              </td>
+            </tr>
+          }
+        } @empty {
+          <tr>
+            <td colspan="6" class="empty-table">
+              @if (dashboard.loading()) {
+                Загрузка аккаунтов...
+              } @else {
+                Аккаунты не найдены.
+              }
+            </td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </main>
+
+  @if (showAddBotModal()) {
+    <div class="modal-backdrop" (click)="closeAddBotModal()">
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="add-bot-title" (click)="$event.stopPropagation()">
+        <div class="modal-header">
+          <div>
+            <h2 id="add-bot-title" class="modal-title">Добавить бота</h2>
+            <div class="modal-subtitle">Создаст файл Configs/Accounts/&lt;логин&gt;.json</div>
+          </div>
+          <button
+            type="button"
+            class="btn-icon-del"
+            title="Закрыть"
+            (click)="closeAddBotModal()"
+            [disabled]="addBotBusy()"
+          >
+            ×
+          </button>
+        </div>
+
+        <form class="modal-form" (ngSubmit)="onCreateBot()">
+          <div class="form-field">
+            <label class="form-label" for="bot-name">Логин Steam <span class="req">*</span></label>
+            <input
+              id="bot-name"
+              name="botName"
+              class="field-input"
+              type="text"
+              autocomplete="off"
+              placeholder="account_login"
+              [ngModel]="newBotName()"
+              (ngModelChange)="newBotName.set($event)"
+              [disabled]="addBotBusy()"
+              required
+            />
+          </div>
+
+          <div class="form-field">
+            <label class="form-label" for="bot-password">Пароль <span class="req">*</span></label>
+            <div class="password-row">
+              <input
+                id="bot-password"
+                name="botPassword"
+                class="field-input"
+                [type]="showNewBotPassword() ? 'text' : 'password'"
+                autocomplete="new-password"
+                placeholder="Пароль от Steam"
+                [ngModel]="newBotPassword()"
+                (ngModelChange)="newBotPassword.set($event)"
+                [disabled]="addBotBusy()"
+                required
+              />
+              <button
+                type="button"
+                class="btn-ghost btn-toggle-pass"
+                (click)="showNewBotPassword.set(!showNewBotPassword())"
+                [disabled]="addBotBusy()"
+              >
+                {{ showNewBotPassword() ? 'Скрыть' : 'Показать' }}
+              </button>
+            </div>
+          </div>
+
+          <div class="form-field">
+            <label class="form-label" for="bot-auth-type">Тип авторизации (AuthType)</label>
+            <select
+              id="bot-auth-type"
+              name="botAuthType"
+              class="field-input"
+              [ngModel]="newBotAuthType()"
+              (ngModelChange)="newBotAuthType.set($event)"
+              [disabled]="addBotBusy()"
+            >
+              <option value="WithSecretKey">WithSecretKey — по SharedSecret (2FA)</option>
+              <option value="MaFile">MaFile — из папки MapFileFolderAbsolutePath</option>
+              <option value="Device">Device — подтверждение в мобильном Steam</option>
+              <option value="Console">Console — ручной ввод кода в консоли</option>
+            </select>
+          </div>
+
+          @if (newBotAuthType() === 'WithSecretKey') {
+            <div class="form-field">
+              <label class="form-label" for="bot-shared-secret">SharedSecret (Base64) <span class="req">*</span></label>
+              <input
+                id="bot-shared-secret"
+                name="botSharedSecret"
+                class="field-input mono"
+                type="text"
+                autocomplete="off"
+                placeholder="Base64 shared_secret из .maFile"
+                [ngModel]="newBotSharedSecret()"
+                (ngModelChange)="newBotSharedSecret.set($event)"
+                [disabled]="addBotBusy()"
+                required
+              />
+            </div>
+          } @else if (newBotAuthType() === 'MaFile') {
+            <div class="form-note">
+              Секрет <code>shared_secret</code> будет автоматически найден по <code>account_name</code> в папке
+              <code>MapFileFolderAbsolutePath</code> из <code>MainConfig.json</code>.
+            </div>
+          } @else if (newBotAuthType() === 'Device') {
+            <div class="form-note">
+              При входе потребуется подтвердить авторизацию в мобильном приложении Steam.
+            </div>
+          } @else {
+            <div class="form-note">
+              При входе потребуется ввести код Steam Guard в консоли сервера.
+            </div>
+          }
+
+          <label class="checkbox-field">
+            <input
+              name="botIdleEnable"
+              type="checkbox"
+              [ngModel]="newBotIdleEnable()"
+              (ngModelChange)="newBotIdleEnable.set($event)"
+              [disabled]="addBotBusy()"
+            />
+            <span>Запустить бота сразу (IdleEnable)</span>
+          </label>
+
+          @if (addBotError(); as errText) {
+            <div class="action-feedback feedback-err modal-error">
+              {{ errText }}
+            </div>
+          }
+
+          <div class="modal-footer">
+            <button
+              type="button"
+              class="btn-ghost"
+              (click)="closeAddBotModal()"
+              [disabled]="addBotBusy()"
+            >
+              Отмена
+            </button>
+            <button
+              type="submit"
+              class="btn-primary"
+              [disabled]="addBotBusy()"
+            >
+              {{ addBotBusy() ? 'Создание...' : 'Создать бота' }}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  }
+</div>

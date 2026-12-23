@@ -1,5 +1,6 @@
 ﻿using Serilog;
 using SteamDroplerApi.Core.Configs;
+using SteamDroplerApi.Core.Models;
 using SteamDroplerApi.Worker.Logic.SteamKitExtensions;
 using SteamKit2;
 using SteamKit2.Internal;
@@ -9,17 +10,21 @@ namespace SteamDroplerApi.Worker.Logic;
 public class DropHandler
 {
     private readonly AccountTracker _accountTracker;
+    private readonly SteamClient _client;
     private readonly MainConfig _mainConfig;
     private readonly HashSet<uint> _skipGames;
+    private readonly SemaphoreSlim _sendGate;
     private readonly InventoryWithErrorTracking _inventoryService;
     private readonly Dictionary<uint, DateTime> _times;
 
     public DropHandler(AccountTracker accountTracker, SteamClient client, MainConfig mainConfig,
-        HashSet<uint> skipGames)
+        HashSet<uint> skipGames, SemaphoreSlim sendGate)
     {
         _accountTracker = accountTracker;
+        _client = client;
         _mainConfig = mainConfig;
         _skipGames = skipGames;
+        _sendGate = sendGate;
         var steamUnifiedMessages = client.GetRequiredHandler<SteamUnifiedMessages>();
         _inventoryService = steamUnifiedMessages.CreateService<InventoryWithErrorTracking>();
         _times = new Dictionary<uint, DateTime>();
@@ -46,14 +51,18 @@ public class DropHandler
 
         foreach (var pair in gamesToCheck)
         {
-            if (token.IsCancellationRequested)
+            if (token.IsCancellationRequested || !_client.IsConnected)
             {
                 return;
             }
             try
             {
                 await TryDropItem(token, pair.GameId, pair.ItemDefId);
-                await Task.Delay(100);
+                await Task.Delay(100, token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
             }
             catch
             {
@@ -69,6 +78,45 @@ public class DropHandler
     }
 
 
+    public async Task DropOnceAsync(CancellationToken token)
+    {
+        await _accountTracker.ReportStatus(BotStatus.TryDrop);
+        var distinctConfigs = GetDistinctDropConfigs(_mainConfig).Values;
+
+        foreach (var dropConfig in distinctConfigs)
+        {
+            foreach (var itemId in dropConfig.DropItemIds)
+            {
+                if (_skipGames.Contains(dropConfig.GameId))
+                {
+                    break;
+                }
+
+                if (token.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                try
+                {
+                    await TryDropItem(token, dropConfig.GameId, itemId);
+                    if (_mainConfig.IdDropCooldown > 0)
+                    {
+                        await Task.Delay(_mainConfig.IdDropCooldown * 1000, token);
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                catch (Exception e)
+                {
+                    Log.Error(e, "Error while DropOnceAsync");
+                }
+            }
+        }
+    }
+
     public async Task DropTask(CancellationToken token)
     {
         while (!token.IsCancellationRequested)
@@ -77,9 +125,11 @@ public class DropHandler
 
             if (dropConfig == null)
             {
-                await Task.Delay(1000);
+                await Task.Delay(1000, token);
                 continue;
             }
+
+            await _accountTracker.ReportStatus(BotStatus.TryDrop);
 
             foreach (var itemId in dropConfig.DropItemIds)
             {
@@ -105,13 +155,14 @@ public class DropHandler
             }
 
             _times[dropConfig.GameId] = DateTime.UtcNow + TimeSpan.FromMinutes(dropConfig.CheckItemDropCooldown!.Value);
+            await _accountTracker.ReportStatus(BotStatus.Idle);
         }
     }
 
 
-    private DropConfig? GetNextGameConfigsToDrop(MainConfig mainConfig)
+    private static Dictionary<uint, DropConfig> GetDistinctDropConfigs(MainConfig mainConfig)
     {
-        var distinctConfig = mainConfig
+        return mainConfig
             .DropConfig
             .GroupBy(t => t.GameId)
             .Select(t => new DropConfig()
@@ -120,6 +171,11 @@ public class DropHandler
                 DropItemIds = t.SelectMany(x => x.DropItemIds).ToList(),
                 CheckItemDropCooldown = t.Min(x => x.CheckItemDropCooldown) ?? mainConfig.CheckItemDropCooldown
             }).ToDictionary(t => t.GameId);
+    }
+
+    private DropConfig? GetNextGameConfigsToDrop(MainConfig mainConfig)
+    {
+        var distinctConfig = GetDistinctDropConfigs(mainConfig);
 
 
         foreach (var config in distinctConfig)
@@ -146,7 +202,7 @@ public class DropHandler
         var executed = false;
         do
         {
-            if (token.IsCancellationRequested)
+            if (token.IsCancellationRequested || !_client.IsConnected)
             {
                 return;
             }
@@ -156,18 +212,35 @@ public class DropHandler
                 appid = gameId,
                 itemdefid = itemId
             };
-            Log.Logger.Information("Sent CInventory_ConsumePlaytime_Request: gameId: {gameId} itemId: {itemId}",
+            Log.Logger.Information("Requesting drop (ConsumePlaytime): gameId={gameId}, itemDefId={itemId}",
                 gameId, itemId);
             try
             {
-                var response = await _inventoryService.ConsumePlaytime(reqkf);
+                AsyncJob<SteamUnifiedMessages.ServiceMethodResponse<CInventory_Response>> job;
+                await _sendGate.WaitAsync(token).ConfigureAwait(false);
+                try
+                {
+                    if (!_client.IsConnected)
+                    {
+                        return;
+                    }
+
+                    job = _inventoryService.ConsumePlaytime(reqkf);
+                }
+                finally
+                {
+                    _sendGate.Release();
+                }
+
+                var response = await job;
                 var errorMessage = _inventoryService.TakeErrorMessage(response.JobID);
 
                 var result = response.Body;
                 if (response.Result == EResult.Fail && !string.IsNullOrEmpty(errorMessage) &&
                     errorMessage == "User must be allowed to play game to access inventory.")
                 {
-                    Log.Logger.Information("response result {resp} {result}", response.Result, errorMessage);
+                    Log.Logger.Information("Game {gameId} is not owned on this account ({result}) — adding to skip list",
+                        gameId, errorMessage);
                     _skipGames.Add(gameId);
                 }
 
@@ -186,8 +259,9 @@ public class DropHandler
                     return;
                 }
 
-                Log.Logger.Error(e, "Error while sending CInventory_ConsumePlaytime_Request");
-                Log.Logger.Information($"try again after wait {_mainConfig.IdDropErrorCooldown} sec");
+                Log.Logger.Error(e, "Error while requesting drop for gameId={gameId}, itemDefId={itemId}", gameId, itemId);
+                Log.Logger.Information("Retrying drop request for gameId={gameId}, itemDefId={itemId} in {cooldown}s",
+                    gameId, itemId, _mainConfig.IdDropErrorCooldown);
                 await Task.Delay(_mainConfig.IdDropErrorCooldown * 1000, token);
             }
         } while (!executed);

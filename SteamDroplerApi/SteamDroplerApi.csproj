@@ -21,4 +21,8 @@
       <ProjectReference Include="..\SteamDroplerApi.Core\SteamDroplerApi.Core.csproj" />
     </ItemGroup>
 
+    <ItemGroup>
+      <Content Update="wwwroot\**" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+
 </Project>

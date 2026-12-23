@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
 using System.Text;
 using SteamKit2;
 
@@ -18,6 +20,13 @@ public sealed class AccountMachineInfoProvider : IMachineInfoProvider
     }
 
     public static string GetMachineName(string accountName) => $"{accountName.Trim()}pc";
+
+    public static uint GetLoginId(string accountName)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"{accountName.Trim().ToLowerInvariant()}-SteamDropler-LoginId"));
+        var id = BinaryPrimitives.ReadUInt32LittleEndian(hash);
+        return id == 0 ? 1u : id;
+    }
 
     public byte[] GetMachineGuid() =>
         Encoding.UTF8.GetBytes($"{_normalizedAccountName}-SteamDropler-MachineGuid");

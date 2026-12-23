@@ -8,13 +8,15 @@ public class LicenseHandler
     private readonly SteamClient _client;
     private readonly SteamWebHandler _steamWebHandler;
     private readonly AccountTracker _accountTracker;
+    private readonly SemaphoreSlim _sendGate;
     private readonly SteamApps _steamApps;
 
-    public LicenseHandler(SteamClient client, SteamWebHandler steamWebHandler, AccountTracker accountTracker)
+    public LicenseHandler(SteamClient client, SteamWebHandler steamWebHandler, AccountTracker accountTracker, SemaphoreSlim sendGate)
     {
         _client = client;
         _steamWebHandler = steamWebHandler;
         _accountTracker = accountTracker;
+        _sendGate = sendGate;
         _steamApps = _client.GetHandler<SteamApps>()!;
     }
 
@@ -39,7 +41,23 @@ public class LicenseHandler
                 return;
             }
 
-            await _steamApps.RequestFreeLicense(gamesIds).ToLongRunningTask();
+            AsyncJob<SteamApps.FreeLicenseCallback> job;
+            await _sendGate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (!_client.IsConnected)
+                {
+                    return;
+                }
+
+                job = _steamApps.RequestFreeLicense(gamesIds);
+            }
+            finally
+            {
+                _sendGate.Release();
+            }
+
+            await job.ToLongRunningTask();
         }
         catch (Exception e)
         {

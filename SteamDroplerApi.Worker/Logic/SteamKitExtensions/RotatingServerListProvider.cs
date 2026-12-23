@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Net.Http;
 using System.Text.Json;
 using Serilog;
 using SteamKit2;
@@ -9,6 +11,10 @@ public sealed class RotatingServerListProvider : IServerListProvider
 {
     private static readonly TimeSpan DefaultCacheTtl = TimeSpan.FromHours(6);
     private static readonly SemaphoreSlim RefreshLock = new(1, 1);
+    private static readonly HttpClient HttpClient = new()
+    {
+        Timeout = TimeSpan.FromSeconds(15)
+    };
 
     private readonly int _serverRecordMod;
     private readonly string _cacheFilePath;
@@ -27,15 +33,17 @@ public sealed class RotatingServerListProvider : IServerListProvider
     public async Task<IEnumerable<ServerRecord>> FetchServerListAsync()
     {
         var servers = TryReadCache(out var cacheTimestamp);
+        var hasWebSocketServers = servers.Any(s => s.ProtocolTypes.HasFlag(ProtocolTypes.WebSocket));
 
-        if (servers.Count == 0 || DateTime.UtcNow - cacheTimestamp >= _cacheTtl)
+        if (servers.Count == 0 || !hasWebSocketServers || DateTime.UtcNow - cacheTimestamp >= _cacheTtl)
         {
             await RefreshLock.WaitAsync().ConfigureAwait(false);
             try
             {
                 // Re-check cache in case another thread/worker refreshed it while we waited.
                 servers = TryReadCache(out cacheTimestamp);
-                if (servers.Count == 0 || DateTime.UtcNow - cacheTimestamp >= _cacheTtl)
+                hasWebSocketServers = servers.Any(s => s.ProtocolTypes.HasFlag(ProtocolTypes.WebSocket));
+                if (servers.Count == 0 || !hasWebSocketServers || DateTime.UtcNow - cacheTimestamp >= _cacheTtl)
                 {
                     var fetched = await FetchFromSteamDirectoryAsync().ConfigureAwait(false);
                     if (fetched.Count > 0)
@@ -52,13 +60,14 @@ public sealed class RotatingServerListProvider : IServerListProvider
             }
         }
 
-        if (servers.Count == 0)
+        var wsServers = servers.Where(s => s.ProtocolTypes.HasFlag(ProtocolTypes.WebSocket)).ToList();
+        if (wsServers.Count == 0)
         {
             return [];
         }
 
         _lastServerListRefresh = DateTime.UtcNow;
-        return RotateServers(servers, _serverRecordMod);
+        return RotateServers(wsServers, _serverRecordMod);
     }
 
     public Task UpdateServerListAsync(IEnumerable<ServerRecord> endpoints)
@@ -79,19 +88,53 @@ public sealed class RotatingServerListProvider : IServerListProvider
     {
         try
         {
-            var directoryConfig = SteamConfiguration.Create(b => b
-                .WithProtocolTypes(ProtocolTypes.Tcp | ProtocolTypes.WebSocket)
-                .WithDirectoryFetch(true));
+            const string url = "https://api.steampowered.com/ISteamDirectory/GetCMListForConnect/v1/?cellid=0&format=json";
+            using var httpResponse = await HttpClient.GetAsync(url).ConfigureAwait(false);
+            httpResponse.EnsureSuccessStatusCode();
 
-            var loaded = await SteamDirectory.LoadAsync(directoryConfig).ConfigureAwait(false);
-            return loaded
-                .Where(r => r.ProtocolTypes.HasFlag(ProtocolTypes.WebSocket) || r.ProtocolTypes.HasFlag(ProtocolTypes.Tcp))
-                .Distinct()
-                .ToList();
+            await using var stream = await httpResponse.Content.ReadAsStreamAsync().ConfigureAwait(false);
+            using var doc = await JsonDocument.ParseAsync(stream).ConfigureAwait(false);
+
+            if (!doc.RootElement.TryGetProperty("response", out var responseElem))
+            {
+                Log.Logger.Warning("SteamDirectory GetCMListForConnect returned no response object");
+                return [];
+            }
+
+            if (responseElem.TryGetProperty("success", out var successElem) && !successElem.GetBoolean())
+            {
+                var message = responseElem.TryGetProperty("message", out var msgElem) ? msgElem.GetString() : "unknown";
+                Log.Logger.Warning("SteamDirectory GetCMListForConnect returned failure: {Message}", message);
+                return [];
+            }
+
+            if (!responseElem.TryGetProperty("serverlist", out var serverListElem) ||
+                serverListElem.ValueKind != JsonValueKind.Array)
+            {
+                return [];
+            }
+
+            var records = new List<ServerRecord>(serverListElem.GetArrayLength());
+
+            foreach (var child in serverListElem.EnumerateArray())
+            {
+                var endpoint = child.TryGetProperty("endpoint", out var epElem) ? epElem.GetString() : null;
+                var type = child.TryGetProperty("type", out var typeElem) ? typeElem.GetString() : null;
+                if (string.IsNullOrWhiteSpace(endpoint) || !string.Equals(type, "websockets", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                records.Add(ServerRecord.CreateWebSocketServer(endpoint));
+            }
+
+            var distinct = records.Distinct().ToList();
+            Log.Logger.Information("Loaded {Count} WebSocket CM servers from SteamDirectory", distinct.Count);
+            return distinct;
         }
         catch (Exception ex)
         {
-            Log.Logger.Warning(ex, "Failed to load CM server list from SteamDirectory");
+            Log.Logger.Warning(ex, "Failed to load WebSocket CM server list from SteamDirectory");
             return [];
         }
     }

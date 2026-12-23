@@ -13,7 +13,36 @@ permissions:
   contents: read
 
 jobs:
+  build-front:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: ./SteamDroplerFront/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: ./SteamDroplerFront
+        run: npm ci
+
+      - name: Build Angular static bundle
+        working-directory: ./SteamDroplerFront
+        run: npm run build
+
+      - name: Upload frontend static files
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-wwwroot
+          path: ./SteamDroplerApi/wwwroot
+
   build:
+    needs: build-front
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -31,6 +60,12 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+
+      - name: Download frontend static files
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-wwwroot
+          path: ./SteamDroplerApi/wwwroot
 
       - name: Set up .NET 10 SDK
         uses: actions/setup-dotnet@v4
@@ -75,6 +110,7 @@ jobs:
         with:
           path: ./release-assets
           merge-multiple: true
+          pattern: dropler-*
 
       - name: Create GitHub Release
         env:

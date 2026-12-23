@@ -10,4 +10,7 @@ public class MainConfig
     public int IdDropCooldown { get; set; } = 0;
     public int IdDropErrorCooldown { get; set; } = 0;
     public int CheckItemDropCooldown { get; set; } = 30;
+    public bool DropOnceAndStop { get; set; } = false;
+    public bool ConsoleDashboard { get; set; } = false;
+    public string? MapFileFolderAbsolutePath { get; set; }
 }

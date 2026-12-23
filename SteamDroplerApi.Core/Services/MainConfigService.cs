@@ -44,5 +44,18 @@ public class MainConfigService
             await _systemService.StopApplication();
         }
     }
-    
+
+    public async Task UpdateDropConfigAsync(List<DropConfig> dropConfig)
+    {
+        if (MainConfig == null)
+        {
+            throw new InvalidOperationException("MainConfig is not loaded.");
+        }
+
+        MainConfig.DropConfig = dropConfig;
+        var json = JsonConvert.SerializeObject(MainConfig, Formatting.Indented);
+        await File.WriteAllTextAsync(ConfigPath, json);
+        _logger.LogInformation("MainConfig.json DropConfig updated ({count} entries).", dropConfig.Count);
+    }
+
 }

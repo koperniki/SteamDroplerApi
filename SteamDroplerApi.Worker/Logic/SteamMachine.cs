@@ -11,17 +11,38 @@ namespace SteamDroplerApi.Worker.Logic
         private readonly AccountTracker _accountTracker;
         private readonly SteamLoginHandler _loginHandler;
         private readonly SteamClient _client;
+        private readonly MainConfig _mainConfig;
+        private readonly Action? _onCompleted;
+        private readonly CancellationTokenSource _callbackCts = new();
+        private readonly CancellationTokenSource _sessionCts = new();
+        private readonly SemaphoreSlim _sendGate = new(1, 1);
 
-        private volatile bool _work = true;
         private Task? _task;
         private readonly SteamWebHandler _steamWebHandler;
         private readonly PlayHandler _playHandler;
         private readonly DropHandler _dropHandler;
 
-        public SteamMachine(AccountTracker accountTracker, int serverRecordMod, MainConfig mainConfig)
+        public SteamMachine(AccountTracker accountTracker, int serverRecordMod, MainConfig mainConfig, Action? onCompleted = null)
         {
+            _mainConfig = mainConfig;
+            _onCompleted = onCompleted;
+
+            DebugLog.Enabled = true;
+            DebugLog.ClearListeners();
+            DebugLog.AddListener((category, msg) =>
+            {
+                if (msg.Contains("Exception", StringComparison.OrdinalIgnoreCase) ||
+                    msg.Contains("Time out", StringComparison.OrdinalIgnoreCase) ||
+                    msg.Contains("Failed", StringComparison.OrdinalIgnoreCase) ||
+                    msg.Contains("Assertion", StringComparison.OrdinalIgnoreCase))
+                {
+                    Log.Logger.Warning("[SteamKit/{Category}] {Message}", category, msg);
+                }
+            });
+
             var configuration = SteamConfiguration.Create(builder => builder
-                .WithProtocolTypes(ProtocolTypes.Tcp | ProtocolTypes.WebSocket)
+                .WithProtocolTypes(ProtocolTypes.WebSocket)
+                .WithConnectionTimeout(TimeSpan.FromSeconds(10))
                 .WithMachineInfoProvider(new AccountMachineInfoProvider(accountTracker.Account.Name))
                 .WithServerListProvider(new RotatingServerListProvider(serverRecordMod)));
 
@@ -29,21 +50,33 @@ namespace SteamDroplerApi.Worker.Logic
             var manager = new CallbackManager(_client);
 
             _accountTracker = accountTracker;
-            _loginHandler = new SteamLoginHandler(accountTracker, _client, manager);
+            _loginHandler = new SteamLoginHandler(accountTracker, _client, manager, () => _sessionCts.Cancel());
             _steamWebHandler = new SteamWebHandler(_client, _loginHandler);
-            LicenseHandler = new LicenseHandler(_client, _steamWebHandler, accountTracker);
+            LicenseHandler = new LicenseHandler(_client, _steamWebHandler, accountTracker, _sendGate);
 
             var skipGames = new HashSet<uint>();
-            _playHandler = new PlayHandler(accountTracker, _client, mainConfig, skipGames);
-            _dropHandler = new DropHandler(accountTracker, _client, mainConfig, skipGames);
+            _playHandler = new PlayHandler(accountTracker, _client, mainConfig, skipGames, _sendGate);
+            _dropHandler = new DropHandler(accountTracker, _client, mainConfig, skipGames, _sendGate);
 
-            Task.Run(() =>
+            _ = RunCallbacksAsync(manager, _callbackCts.Token);
+        }
+
+        private static async Task RunCallbacksAsync(CallbackManager manager, CancellationToken token)
+        {
+            try
             {
-                while (_work)
+                while (!token.IsCancellationRequested)
                 {
-                    manager.RunWaitCallbacks(TimeSpan.FromSeconds(0.2));
+                    await manager.RunWaitCallbackAsync(token).ConfigureAwait(false);
                 }
-            });
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+            }
+            catch (Exception ex)
+            {
+                Log.Logger.Error(ex, "Unhandled error in SteamKit callback loop");
+            }
         }
 
         public void Start(CancellationToken token)
@@ -51,18 +84,27 @@ namespace SteamDroplerApi.Worker.Logic
             _task = EasyIdling(token);
         }
 
-        public async Task StopAsync()
+        public void UpdateDropConfig(List<DropConfig> dropConfig)
         {
-            if (_task != null)
-            {
-                await _task;
-            }
-
-            await LogOf();
+            _mainConfig.DropConfig = dropConfig;
         }
 
-        private async Task EasyIdling(CancellationToken token)
+        public async Task StopAsync()
         {
+            await _sessionCts.CancelAsync().ConfigureAwait(false);
+            if (_task != null)
+            {
+                await _task.ConfigureAwait(false);
+            }
+
+            await LogOf().ConfigureAwait(false);
+        }
+
+        private async Task EasyIdling(CancellationToken externalToken)
+        {
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(externalToken, _sessionCts.Token);
+            var token = linkedCts.Token;
+
             try
             {
                 Log.Logger.Information("Try to login");
@@ -74,14 +116,30 @@ namespace SteamDroplerApi.Worker.Logic
 
                     await _dropHandler.DetectingDroppableGames(token);
 
+                    if (_mainConfig.DropOnceAndStop)
+                    {
+                        await _dropHandler.DropOnceAsync(token);
+                        Log.Logger.Information("DropOnceAndStop completed for '{name}', stopping bot", _accountTracker.Account.Name);
+                        await _accountTracker.Completed();
+                        await LogOf();
+                        _onCompleted?.Invoke();
+                        return;
+                    }
+
                     var playTask = _playHandler.PlayTask(token);
                     var dropTask = _dropHandler.DropTask(token);
 
-                    await playTask;
-                    await dropTask;
+                    await Task.WhenAll(playTask, dropTask);
 
-                    _playHandler.StopGame();
+                    if (_client.IsConnected)
+                    {
+                        _playHandler.StopGame();
+                    }
                 }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                Log.Logger.Information("EasyIdling stopped by cancellation");
             }
             catch (TaskCanceledException e)
             {
@@ -96,11 +154,14 @@ namespace SteamDroplerApi.Worker.Logic
             }
         }
 
-        private Task LogOf()
+        private async Task LogOf()
         {
-            _work = false;
-            _client.Disconnect();
-            return Task.CompletedTask;
+            if (_client.IsConnected)
+            {
+                _client.Disconnect();
+            }
+
+            await _callbackCts.CancelAsync().ConfigureAwait(false);
         }
     }
 }

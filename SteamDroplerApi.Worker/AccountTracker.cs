@@ -86,9 +86,19 @@ public class AccountTracker(Account account, HubConnection connection)
         await SafeExecute(async () => await connection.InvokeAsync("UpdateOwnedApps", owned, notOwned));
     }
 
-    public async Task Disconnected()
+    public async Task Disconnected(string? reason = null)
     {
-        await SafeExecute(async () => await connection.InvokeAsync("Disconnected"));
+        await SafeExecute(async () => await connection.InvokeAsync("Disconnected", reason));
+    }
+
+    public async Task Completed()
+    {
+        await SafeExecute(async () => await connection.InvokeAsync("Completed"));
+    }
+
+    public async Task ReportStatus(BotStatus status)
+    {
+        await SafeExecute(async () => await connection.SendAsync("UpdateStatus", status));
     }
 
     private async Task Save()

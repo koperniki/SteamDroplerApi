@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Serilog;
+using Serilog.Core;
 using Serilog.Events;
 using SteamDroplerApi;
 using SteamDroplerApi.Core.Services;
@@ -7,8 +8,12 @@ using SteamDroplerApi.Core.Services;
 var builder = WebApplication.CreateBuilder(args);
 builder.WebHost.UseUrls("http://localhost:7832");
 
+var consoleLevelSwitch = new LoggingLevelSwitch(LogEventLevel.Information);
+var consoleLoggingControl = new ConsoleLoggingControl(enabled =>
+    consoleLevelSwitch.MinimumLevel = enabled ? LogEventLevel.Information : (LogEventLevel)int.MaxValue);
+
 Log.Logger = new LoggerConfiguration().MinimumLevel.Override("Microsoft", LogEventLevel.Fatal)
-    .WriteTo.Console()
+    .WriteTo.Console(levelSwitch: consoleLevelSwitch)
     .WriteTo.File("./logs/log.txt", rollingInterval: RollingInterval.Day)
     .CreateLogger();
 
@@ -22,26 +27,34 @@ builder.Services.AddSingleton<AppSystemService>();
 builder.Services.AddSingleton<WorkerService>();
 builder.Services.AddSingleton<DropService>();
 builder.Services.AddSingleton<SteamDescriptionService>();
+builder.Services.AddSingleton<DashboardStateService>();
+builder.Services.AddSingleton(consoleLoggingControl);
+builder.Services.AddSingleton<ConsoleDashboardService>();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 builder.Services.AddControllers();
 builder.Services.AddCors(options =>
 {
     options.AddPolicy(name: "AllowAll",
-        policy  =>
+        policy =>
         {
-            policy.AllowAnyHeader().AllowAnyOrigin().AllowAnyMethod();
+            policy.SetIsOriginAllowed(_ => true)
+                .AllowAnyHeader()
+                .AllowAnyMethod()
+                .AllowCredentials();
         });
 });
 
-
 var app = builder.Build();
+app.UseCors("AllowAll");
 app.UseSwagger();
 app.UseSwaggerUI();
-app.UseHttpsRedirection();
+app.UseDefaultFiles();
+app.UseStaticFiles();
 app.MapControllers();
-app.UseCors("AllowAll");
-app.MapHub<WorkerHub>("worker");
+app.MapHub<WorkerHub>("/worker");
+app.MapHub<UiHub>("/ui-hub");
+app.MapFallbackToFile("index.html");
 
 try
 {

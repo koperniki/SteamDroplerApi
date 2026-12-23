@@ -9,12 +9,14 @@ public class AccountDomainWorkerProxy(Account account, MainConfig mainConfig)
 {
     public string ProxyId { get; } = Guid.NewGuid().ToString();
     public string? ConnectionId { get; private set; }
+    public bool IsCompleted { get; private set; }
     private WorkerAssemblyLoadContext? Context { get; set; }
     public Account Account => account;
 
     private TaskCompletionSource<bool>? _waitConnectionTask;
     private CancellationTokenSource? _cancellationTokenSource;
     private Task? _workerTask;
+    private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
     private static readonly string WorkerAssemblyPath = ResolveWorkerAssemblyPath();
 
     private static string ResolveWorkerAssemblyPath()
@@ -150,14 +152,17 @@ public class AccountDomainWorkerProxy(Account account, MainConfig mainConfig)
     private async Task RunAndWaitConnection(CancellationToken token)
     {
         StartProcess();
-        _waitConnectionTask = new TaskCompletionSource<bool>();
-        _ = Task.Run(async () =>
-        {
-            await Task.Delay(10_000, token);
-            _waitConnectionTask.TrySetResult(false);
-        });
+        _waitConnectionTask = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        var isConnected = await _waitConnectionTask.Task;
+        var isConnected = false;
+        try
+        {
+            isConnected = await _waitConnectionTask.Task.WaitAsync(TimeSpan.FromSeconds(10), token);
+        }
+        catch (TimeoutException)
+        {
+            isConnected = false;
+        }
 
         if (isConnected)
         {
@@ -166,8 +171,7 @@ public class AccountDomainWorkerProxy(Account account, MainConfig mainConfig)
         }
 
         if (Context == null) return;
-        Context.Unload();
-        Context = null;
+        await Kill();
     }
 
     private void StartProcess()
@@ -189,6 +193,11 @@ public class AccountDomainWorkerProxy(Account account, MainConfig mainConfig)
 
     private bool CanBeRun()
     {
+        if (IsCompleted || !account.Config.IdleEnable)
+        {
+            return false;
+        }
+
         var hasNoError = account.RunConfig.LastLoginErrorTime == null ||
                          account.RunConfig.LastLoginErrorTime +
                          TimeSpan.FromSeconds(mainConfig.CoolDownAfterLoginError) <
@@ -196,14 +205,104 @@ public class AccountDomainWorkerProxy(Account account, MainConfig mainConfig)
         return hasNoError;
     }
 
+    public void MarkCompleted()
+    {
+        IsCompleted = true;
+        account.IsPlaying = false;
+        ConnectionId = null;
+    }
+
+    public async Task DisableAsync()
+    {
+        await _lifecycleLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            IsCompleted = false;
+            account.IsPlaying = false;
+            account.CurrentError = null;
+            account.Status = BotStatus.Disabled;
+            ConnectionId = null;
+            await KillCoreAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _lifecycleLock.Release();
+        }
+    }
+
+    public async Task ResetForRestartAsync()
+    {
+        await _lifecycleLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            IsCompleted = false;
+            account.IsPlaying = false;
+            account.CurrentError = null;
+            account.Status = account.Config.IdleEnable ? BotStatus.Starting : BotStatus.Disabled;
+            ConnectionId = null;
+            await KillCoreAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _lifecycleLock.Release();
+        }
+    }
+
     public async Task Kill()
     {
-        if (_workerTask != null)
+        await _lifecycleLock.WaitAsync().ConfigureAwait(false);
+        try
         {
-            await _cancellationTokenSource!.CancelAsync();
+            await KillCoreAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _lifecycleLock.Release();
+        }
+    }
+
+    public async Task Reload(string? expectedConnectionId = null)
+    {
+        await _lifecycleLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (expectedConnectionId != null &&
+                ConnectionId != null &&
+                !string.Equals(ConnectionId, expectedConnectionId, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            account.IsPlaying = false;
+            ConnectionId = null;
+            await KillCoreAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _lifecycleLock.Release();
+        }
+    }
+
+    private async Task KillCoreAsync()
+    {
+        var workerTask = _workerTask;
+        _workerTask = null;
+        if (workerTask != null)
+        {
+            if (_cancellationTokenSource != null)
+            {
+                await _cancellationTokenSource.CancelAsync().ConfigureAwait(false);
+            }
+
             try
             {
-                await _workerTask;
+                await workerTask.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (TimeoutException)
+            {
             }
             finally
             {
@@ -211,13 +310,6 @@ public class AccountDomainWorkerProxy(Account account, MainConfig mainConfig)
                 Context = null;
             }
         }
-    }
-
-    public async Task Reload()
-    {
-        account.IsPlaying = false;
-        ConnectionId = null;
-        await Kill();
     }
 
     private sealed class WorkerAssemblyLoadContext : AssemblyLoadContext

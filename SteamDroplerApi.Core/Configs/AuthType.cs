@@ -4,5 +4,6 @@ public enum AuthType
 {
     Console,
     Device,
-    WithSecretKey
+    WithSecretKey,
+    MaFile
 }

@@ -4,7 +4,10 @@
   "IdDropCooldown":  0, //5 sec
   "IdDropErrorCooldown" : 0,//60 sec,
   "CheckItemDropCooldown": 30, //min,
+  "DropOnceAndStop": false,
+  "ConsoleDashboard": false,
   "LogWorker": false,
+  "MapFileFolderAbsolutePath": null,
   "DropConfig" : [{
     "CheckItemDropCooldown": 60, //min or null,
     "GameId":232090,

@@ -17,6 +17,7 @@ public static class Client
         await connection.StartAsync();
 
         SteamMachine? machine = null;
+        SignalRWorkerLogSink? logSink = null;
 
         connection.On<int, Account, MainConfig>("Start", (serverRecordMod, account, mainConfig) =>
         {
@@ -26,7 +27,9 @@ public static class Client
                 return;
             }
 
-            var builder = new LoggerConfiguration();
+            logSink = new SignalRWorkerLogSink(connection);
+            var builder = new LoggerConfiguration()
+                .WriteTo.Sink(logSink);
             if (mainConfig.LogWorker)
             {
                 builder.WriteTo.File($"./logs/{account.Name}.log.txt", rollingInterval: RollingInterval.Day);
@@ -36,7 +39,7 @@ public static class Client
             Log.Logger.Information("Start machine");
             var tracker = new AccountTracker(account, connection);
 
-            machine = new SteamMachine(tracker, serverRecordMod, mainConfig);
+            machine = new SteamMachine(tracker, serverRecordMod, mainConfig, () => cts.Cancel());
             machine.Start(cts.Token);
         });
         
@@ -58,20 +61,40 @@ public static class Client
             }
         });
 
+        connection.On<List<DropConfig>>("UpdateDropConfig", (dropConfig) =>
+        {
+            Log.Logger.Information("Received updated DropConfig ({count} entries)", dropConfig.Count);
+            machine?.UpdateDropConfig(dropConfig);
+        });
+
+        connection.On("Stop", async () =>
+        {
+            Log.Logger.Information("Received Stop command from host");
+            await cts.CancelAsync();
+        });
+
         connection.Closed += async (_) =>
         {
             Log.Logger.Warning("Connection closed");
-            if (machine != null)
-            {
-                Log.Logger.Information("Try to stop steam machine");
-                await cts.CancelAsync();
-                await machine.StopAsync();
-            }
-            
+            await cts.CancelAsync();
         };
 
-        await Task.Delay(TimeSpan.FromDays(2), cts.Token);
+        try
+        {
+            await Task.Delay(TimeSpan.FromDays(2), cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+
+        if (machine != null)
+        {
+            Log.Logger.Information("Try to stop steam machine");
+            await machine.StopAsync();
+        }
+
         Log.Logger.Information("Try to stop signalr connection");
+        logSink?.Dispose();
         await connection.StopAsync();
     }
 }
