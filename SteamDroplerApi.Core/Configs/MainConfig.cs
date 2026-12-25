@@ -11,6 +11,8 @@ public class MainConfig
     public int IdDropErrorCooldown { get; set; } = 0;
     public int CheckItemDropCooldown { get; set; } = 30;
     public bool DropOnceAndStop { get; set; } = false;
+    public bool SetOnlineOnIdle { get; set; } = false;
+    public RunOrder? RunOrder { get; set; } = null;
     public bool ConsoleDashboard { get; set; } = false;
     public bool EnableInventorySync { get; set; } = false;
     public int InventorySyncCooldownMinutes { get; set; } = 5;

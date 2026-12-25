@@ -29,6 +29,10 @@ public class PlayHandler
     {
         var queueList = new Queue<uint>(_mainConfig.DropConfig.Select(t => t.GameId).Distinct());
         _logger.Information("Possible games [{games}]", queueList);
+        if (_mainConfig.SetOnlineOnIdle)
+        {
+            await SetPersonaStateAsync(EPersonaState.Online, token).ConfigureAwait(false);
+        }
         await _accountTracker.Plays();
         while (!token.IsCancellationRequested)
         {
@@ -100,6 +104,34 @@ public class PlayHandler
         }
     }
     
+    private async Task SetPersonaStateAsync(EPersonaState state, CancellationToken token)
+    {
+        if (!_client.IsConnected)
+        {
+            return;
+        }
+
+        var steamFriends = _client.GetHandler<SteamFriends>();
+        if (steamFriends == null)
+        {
+            return;
+        }
+
+        await _sendGate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            if (_client.IsConnected)
+            {
+                steamFriends.SetPersonaState(state);
+                _logger.Information("Set Steam persona state to {state}", state);
+            }
+        }
+        finally
+        {
+            _sendGate.Release();
+        }
+    }
+
     public void StopGame()
     {
         var games = new ClientMsgProtobuf<CMsgClientGamesPlayed>(EMsg.ClientGamesPlayed);

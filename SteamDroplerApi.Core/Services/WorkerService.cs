@@ -7,6 +7,7 @@ namespace SteamDroplerApi.Core.Services;
 public class WorkerService
 {
     private static int _serverRecordMod = 1;
+    private int _nextOrderIndex;
 
     private readonly CancellationTokenSource _cts = new();
     private Task? _task;
@@ -15,6 +16,7 @@ public class WorkerService
     private readonly ILogger<WorkerService> _logger;
     private readonly AccountConfigService _accountConfigService;
     private readonly MainConfigService _mainConfigService;
+    private readonly DashboardStateService _dashboardStateService;
     private readonly IBotSessionFactory _sessionFactory;
     private readonly IBotHostCallbacks _callbacks;
 
@@ -22,12 +24,14 @@ public class WorkerService
         ILogger<WorkerService> logger,
         AccountConfigService accountConfigService,
         MainConfigService mainConfigService,
+        DashboardStateService dashboardStateService,
         IBotSessionFactory sessionFactory,
         IBotHostCallbacks callbacks)
     {
         _logger = logger;
         _accountConfigService = accountConfigService;
         _mainConfigService = mainConfigService;
+        _dashboardStateService = dashboardStateService;
         _sessionFactory = sessionFactory;
         _callbacks = callbacks;
     }
@@ -67,19 +71,61 @@ public class WorkerService
 
     private AccountBotRunner CreateRunner(Account account)
     {
+        var orderIndex = Interlocked.Increment(ref _nextOrderIndex);
         return new AccountBotRunner(
             account,
+            orderIndex,
             _mainConfig!,
             _sessionFactory,
             _callbacks,
             GetNextServerRecordMod);
     }
 
+    private List<Account> OrderAccounts(IEnumerable<Account> source, RunOrder? order)
+    {
+        var list = source.ToList();
+        switch (order ?? RunOrder.UpdateTimeAsc)
+        {
+            case RunOrder.UpdateTimeDesc:
+                return list
+                    .OrderByDescending(t => t.RunConfig.UpdateTime)
+                    .ThenBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+            case RunOrder.NameAsc:
+                return list
+                    .OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+            case RunOrder.NameDesc:
+                return list
+                    .OrderByDescending(t => t.Name, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+            case RunOrder.LastDropAsc:
+                return list
+                    .OrderBy(t => _dashboardStateService.GetLastDrop(t.Name)?.Timestamp ?? string.Empty, StringComparer.Ordinal)
+                    .ThenBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+            case RunOrder.Random:
+                var array = list.ToArray();
+                Random.Shared.Shuffle(array);
+                return array.ToList();
+
+            case RunOrder.UpdateTimeAsc:
+            default:
+                return list
+                    .OrderBy(t => t.RunConfig.UpdateTime)
+                    .ThenBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+        }
+    }
+
     private async Task RunWorkers(CancellationToken token)
     {
-        var accounts = _accountConfigService.Accounts
-            .Where(t => t.Config.IdleEnable)
-            .OrderBy(t => t.RunConfig.UpdateTime).ToList();
+        var enabledAccounts = _accountConfigService.Accounts.Where(t => t.Config.IdleEnable);
+        var accounts = OrderAccounts(enabledAccounts, _mainConfig!.RunOrder);
 
         MaFileSecretResolver? maFileResolver = null;
         if (accounts.Any(a => a.Config.AuthType == AuthType.MaFile))
@@ -106,13 +152,16 @@ public class WorkerService
             _dict[runner.ProxyId] = runner;
         }
 
-        if (_mainConfig!.DropOnceAndStop)
+        var effectiveOrder = _mainConfig!.RunOrder ?? RunOrder.UpdateTimeAsc;
+        if (_mainConfig.DropOnceAndStop)
         {
-            _logger.LogInformation("Starting {count} account(s) in DropOnceAndStop mode (no idling).", _dict.Count);
+            _logger.LogInformation("Starting {count} account(s) in DropOnceAndStop mode (no idling, RunOrder: {runOrder}).",
+                _dict.Count, effectiveOrder);
         }
         else
         {
-            _logger.LogInformation("Starting {count} account(s) for idling and drop.", _dict.Count);
+            _logger.LogInformation("Starting {count} account(s) for idling and drop (RunOrder: {runOrder}).",
+                _dict.Count, effectiveOrder);
         }
 
         var allCompletedLogged = false;
@@ -120,9 +169,10 @@ public class WorkerService
         {
             while (!token.IsCancellationRequested)
             {
-                foreach (var pair in _dict)
+                var orderedRunners = _dict.Values.OrderBy(r => r.OrderIndex).ToList();
+                foreach (var runner in orderedRunners)
                 {
-                    await pair.Value.Do(token);
+                    await runner.Do(token);
                 }
 
                 if (_mainConfig!.DropOnceAndStop && _dict.Count > 0 && _dict.Values.All(p => p.IsCompleted))

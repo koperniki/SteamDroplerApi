@@ -5,6 +5,7 @@ namespace SteamDroplerApi.Core.Models;
 public sealed class AccountBotRunner : IAsyncDisposable
 {
     public string ProxyId { get; } = Guid.NewGuid().ToString();
+    public int OrderIndex { get; }
     public bool IsCompleted { get; private set; }
     public Account Account { get; }
     public string? ActiveSessionId => _session?.SessionId;
@@ -19,12 +20,14 @@ public sealed class AccountBotRunner : IAsyncDisposable
 
     public AccountBotRunner(
         Account account,
+        int orderIndex,
         MainConfig mainConfig,
         IBotSessionFactory sessionFactory,
         IBotHostCallbacks callbacks,
         Func<int> nextServerRecordMod)
     {
         Account = account;
+        OrderIndex = orderIndex;
         _mainConfig = mainConfig;
         _sessionFactory = sessionFactory;
         _callbacks = callbacks;

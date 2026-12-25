@@ -5,6 +5,8 @@
   "IdDropErrorCooldown" : 0,//60 sec,
   "CheckItemDropCooldown": 30, //min,
   "DropOnceAndStop": false,
+  "SetOnlineOnIdle": false,
+  "RunOrder": null,
   "ConsoleDashboard": false,
   "EnableInventorySync": false,
   "InventorySyncCooldownMinutes": 5,
