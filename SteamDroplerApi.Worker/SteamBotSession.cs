@@ -37,6 +37,12 @@ public sealed class SteamBotSessionFactory : IBotSessionFactory
         DebugLog.ClearListeners();
         DebugLog.AddListener((category, msg) =>
         {
+            if (msg.Contains("TaskCanceledException", StringComparison.OrdinalIgnoreCase) ||
+                msg.Contains("OperationCanceledException", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
             if (msg.Contains("Exception", StringComparison.OrdinalIgnoreCase) ||
                 msg.Contains("Time out", StringComparison.OrdinalIgnoreCase) ||
                 msg.Contains("Failed", StringComparison.OrdinalIgnoreCase) ||
