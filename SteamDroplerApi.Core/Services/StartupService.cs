@@ -35,8 +35,16 @@ public class StartupService : IHostedService
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
+        var (localUrl, lanUrl) = NetworkAddressHelper.GetWebUiUrls();
         _logger.LogInformation("SteamDroplerApi by koperniki.");
-        _logger.LogInformation("API running on http://localhost:7832 (Swagger: /swagger)");
+        if (!string.IsNullOrEmpty(lanUrl))
+        {
+            _logger.LogInformation("Web UI: {localUrl} | LAN: {lanUrl} (Swagger: {localUrl}/swagger)", localUrl, lanUrl, localUrl);
+        }
+        else
+        {
+            _logger.LogInformation("Web UI: {localUrl} (Swagger: {localUrl}/swagger)", localUrl, localUrl);
+        }
         _logger.LogInformation("Press [CTRL]+C to exit");
         
         await _mainConfigService.ReadMainConfig();

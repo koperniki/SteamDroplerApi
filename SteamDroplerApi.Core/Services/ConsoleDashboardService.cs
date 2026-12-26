@@ -33,6 +33,7 @@ public sealed class ConsoleDashboardService
     private readonly AccountConfigService _accountConfigService;
     private readonly DashboardStateService _dashboardStateService;
     private readonly ConsoleLoggingControl _consoleLoggingControl;
+    private readonly string _webUiDisplay;
 
     private readonly CancellationTokenSource _cts = new();
     private Task? _renderTask;
@@ -56,6 +57,7 @@ public sealed class ConsoleDashboardService
         _accountConfigService = accountConfigService;
         _dashboardStateService = dashboardStateService;
         _consoleLoggingControl = consoleLoggingControl;
+        _webUiDisplay = NetworkAddressHelper.FormatWebUiUrls();
     }
 
     public Task StartAsync()
@@ -265,7 +267,7 @@ public sealed class ConsoleDashboardService
         var fromNum = sorted.Count == 0 ? 0 : startIdx + 1;
         var toNum = startIdx + pageItems.Count;
         var sortDir = _sortAscending ? "ASC" : "DESC";
-        var headerLine2 = $"Web UI: http://localhost:7832 | Page {_pageIndex + 1}/{totalPages} ({fromNum}-{toNum} of {sorted.Count}) | Sort: {_sortColumn} {sortDir}";
+        var headerLine2 = $"Web UI: {_webUiDisplay} | Page {_pageIndex + 1}/{totalPages} ({fromNum}-{toNum} of {sorted.Count}) | Sort: {_sortColumn} {sortDir}";
         WritePaddedLine(headerLine2, lineWidth, ConsoleColor.DarkGray);
 
         // Column widths

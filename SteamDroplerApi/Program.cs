@@ -17,7 +17,10 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
     Args = args,
     ContentRootPath = contentRoot
 });
-builder.WebHost.UseUrls("http://localhost:7832");
+if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ASPNETCORE_URLS")))
+{
+    builder.WebHost.UseUrls("http://0.0.0.0:7832");
+}
 
 var consoleLevelSwitch = new LoggingLevelSwitch(LogEventLevel.Information);
 var consoleLoggingControl = new ConsoleLoggingControl(enabled =>
