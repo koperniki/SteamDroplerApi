@@ -167,10 +167,22 @@ namespace SteamDroplerApi.Worker.Logic
                         return;
                     }
 
-                    var playTask = _playHandler.PlayTask(token);
-                    var dropTask = _dropHandler.DropTask(token);
+                    using var runCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    var playTask = _playHandler.PlayTask(runCts.Token);
+                    var dropTask = _dropHandler.DropTask(runCts.Token);
 
-                    await Task.WhenAll(playTask, dropTask).ConfigureAwait(false);
+                    var firstFinished = await Task.WhenAny(playTask, dropTask).ConfigureAwait(false);
+                    await runCts.CancelAsync().ConfigureAwait(false);
+
+                    // Propagate any fault from the task that terminated unexpectedly instead of idling forever.
+                    await firstFinished.ConfigureAwait(false);
+                    try
+                    {
+                        await Task.WhenAll(playTask, dropTask).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (runCts.IsCancellationRequested && !token.IsCancellationRequested)
+                    {
+                    }
 
                     if (_client.IsConnected)
                     {

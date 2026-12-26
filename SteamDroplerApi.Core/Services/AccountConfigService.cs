@@ -39,8 +39,9 @@ public class AccountConfigService
         var directory = new DirectoryInfo(AccountConfigPath);
         if (!directory.Exists)
         {
-            _logger.LogError("Accounts config folder doesnt exist. Exit app");
+            _logger.LogError("Accounts config folder doesnt exist at '{path}'. Exit app", AccountConfigPath);
             await _systemService.StopApplication();
+            return;
         }
 
         var runDirectory = new DirectoryInfo(AccountRunConfigPath);

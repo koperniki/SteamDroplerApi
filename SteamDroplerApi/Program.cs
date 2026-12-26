@@ -8,16 +8,25 @@ using SteamDroplerApi.Core;
 using SteamDroplerApi.Core.Services;
 using SteamDroplerApi.Worker;
 
-var builder = WebApplication.CreateBuilder(args);
+var contentRoot = Directory.Exists(Path.Combine(AppContext.BaseDirectory, "wwwroot"))
+    ? AppContext.BaseDirectory
+    : Directory.GetCurrentDirectory();
+
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+{
+    Args = args,
+    ContentRootPath = contentRoot
+});
 builder.WebHost.UseUrls("http://localhost:7832");
 
 var consoleLevelSwitch = new LoggingLevelSwitch(LogEventLevel.Information);
 var consoleLoggingControl = new ConsoleLoggingControl(enabled =>
     consoleLevelSwitch.MinimumLevel = enabled ? LogEventLevel.Information : (LogEventLevel)int.MaxValue);
 
+var mainLogPath = Path.Combine(ConfigsPathResolver.GetLogsRoot(), "log.txt");
 Log.Logger = new LoggerConfiguration().MinimumLevel.Override("Microsoft", LogEventLevel.Fatal)
     .WriteTo.Console(levelSwitch: consoleLevelSwitch)
-    .WriteTo.File("./logs/log.txt", rollingInterval: RollingInterval.Day)
+    .WriteTo.File(mainLogPath, rollingInterval: RollingInterval.Day)
     .CreateLogger();
 
 builder.Services.AddSerilog();

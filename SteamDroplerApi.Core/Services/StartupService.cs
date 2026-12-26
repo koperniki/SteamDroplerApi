@@ -40,6 +40,11 @@ public class StartupService : IHostedService
         _logger.LogInformation("Press [CTRL]+C to exit");
         
         await _mainConfigService.ReadMainConfig();
+        if (_mainConfigService.MainConfig == null)
+        {
+            return;
+        }
+
         await _accountConfigService.ReadAccounts();
         await _itemDescriptionService.StartAsync();
         _dashboardStateService.InitializeDropsForAccounts(_accountConfigService.Accounts.Select(a => a.Name));

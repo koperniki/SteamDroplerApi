@@ -4,6 +4,7 @@ using Serilog.Core;
 using SteamDroplerApi.Core;
 using SteamDroplerApi.Core.Configs;
 using SteamDroplerApi.Core.Models;
+using SteamDroplerApi.Core.Services;
 using SteamDroplerApi.Worker.Logic;
 using SteamKit2;
 
@@ -74,7 +75,8 @@ public sealed class SteamBotSession : IBotSession
             .WriteTo.Sink(_logSink);
         if (mainConfig.LogWorker)
         {
-            loggerBuilder.WriteTo.File($"./logs/{account.Name}.log.txt", rollingInterval: RollingInterval.Day);
+            var workerLogPath = Path.Combine(ConfigsPathResolver.GetLogsRoot(), $"{account.Name}.log.txt");
+            loggerBuilder.WriteTo.File(workerLogPath, rollingInterval: RollingInterval.Day);
         }
 
         _logger = loggerBuilder.CreateLogger();

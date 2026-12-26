@@ -36,20 +36,36 @@ public class DropHandler
     {
         if (_accountTracker.Account.RunConfig.ForceCheckOwnedApps == false)
         {
-            _skipGames.UnionWith(_accountTracker.Account.RunConfig.NotOwnedApps);
+            var cachedNotOwned = _accountTracker.Account.RunConfig.NotOwnedApps ?? [];
+            _skipGames.UnionWith(cachedNotOwned);
+
+            var configuredGames = _mainConfig.DropConfig.Select(t => t.GameId).Distinct().ToList();
+            if (configuredGames.Count > 0 && configuredGames.All(id => _skipGames.Contains(id)))
+            {
+                _logger.Warning(
+                    "All {count} configured game(s) are cached in NotOwnedApps for '{account}' (ForceCheckOwnedApps=false); no drops will be requested until Run JSON is cleared or ForceCheckOwnedApps is set to true.",
+                    configuredGames.Count, _accountTracker.Account.Name);
+                Log.Logger.Warning(
+                    "Account {account}: all {count} configured game(s) are in Run/NotOwnedApps cache — bot will not request drops (clear Run/{account}.json to re-check).",
+                    _accountTracker.Account.Name, configuredGames.Count);
+            }
+
             return;
         }
 
         await _accountTracker.GetOwnedGames();
 
+        var existingOwned = _accountTracker.Account.RunConfig.OwnedApps ?? [];
         var gamesToCheck = _mainConfig
             .DropConfig
             .GroupBy(t => t.GameId)
             .Select(t => new
             {
                 GameId = t.Key,
-                ItemDefId = t.SelectMany(x => x.DropItemIds).First(),
-            }).Where(x => !_accountTracker.Account.RunConfig.OwnedApps.Contains(x.GameId)).ToList();
+                ItemDefId = t.SelectMany(x => x.DropItemIds).FirstOrDefault(),
+            })
+            .Where(x => x.ItemDefId > 0 && !existingOwned.Contains(x.GameId))
+            .ToList();
 
         foreach (var pair in gamesToCheck)
         {
@@ -74,7 +90,7 @@ public class DropHandler
 
         var gamesInConfig = _mainConfig.DropConfig.Select(t => t.GameId).Distinct().ToList();
         var notOwned = _skipGames.ToList();
-        var owned = gamesInConfig.Except(notOwned).Union(_accountTracker.Account.RunConfig.OwnedApps).ToList();
+        var owned = gamesInConfig.Except(notOwned).Union(existingOwned).ToList();
 
         await _accountTracker.UpdateOwnedApps(owned, notOwned);
     }
@@ -193,11 +209,14 @@ public class DropHandler
         }
 
         var now = DateTime.UtcNow;
-        var possibleToCheckDrop = _times.Where(t => t.Value <= now).OrderBy(t => t.Value).FirstOrDefault();
+        var possibleToCheckDrop = _times
+            .Where(t => t.Value <= now && distinctConfig.ContainsKey(t.Key))
+            .OrderBy(t => t.Value)
+            .FirstOrDefault();
 
-        if (possibleToCheckDrop.Key != 0)
+        if (possibleToCheckDrop.Key != 0 && distinctConfig.TryGetValue(possibleToCheckDrop.Key, out var selected))
         {
-            return distinctConfig[possibleToCheckDrop.Key];
+            return selected;
         }
 
         return null;

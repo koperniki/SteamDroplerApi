@@ -40,7 +40,7 @@ public class MainConfigService
         }
         else
         {
-            _logger.LogError("MainConfig.json file doesnt exist. Exit app");
+            _logger.LogError("MainConfig.json file doesnt exist at '{path}'. Exit app", ConfigPath);
             await _systemService.StopApplication();
         }
     }
